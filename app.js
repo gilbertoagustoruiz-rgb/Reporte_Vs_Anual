@@ -958,6 +958,8 @@
         if (!o) map.set(key, (o = { ...base, y: {}, yp: {} }));
         const oy = o.y[r.y] || (o.y[r.y] = blank());
         oy.full += r.v; if (ytd) oy.ytd += r.v; if (mo) oy.month += r.v; if (wk) oy.week += r.v;
+        const km = r.y * 100 + r.m, om = (o.ym || (o.ym = {}))[km] || (o.ym[km] = [0, 0, 0]);
+        om[0] += r.v; if (r.tipo === 'paraiso') om[1] += r.v; else if (r.tipo === 'competencia') om[2] += r.v;
         if (r.tipo === 'paraiso' || r.tipo === 'competencia') {
           const gk = r.tipo === 'paraiso' ? 'yp' : 'yc';
           const g = o[gk] || (o[gk] = {});
@@ -2219,10 +2221,18 @@
     return m;
   };
   function storeYearsModel(F, R) {
-    const C = F.C, Y = C.y, P = Y - 1, ys = F.years;
+    const C = F.C, ys = F.years;
     const grp = state.hasBrand ? sy.group : 'all';
     const coords = coordOfStore();
-    const val = (o, y) => (grp === 'p' ? o.yp?.[y] : grp === 'c' ? o.yc?.[y] : o.y[y])?.[sy.per] || 0;
+    // Mes elegido: el mes de corte se compara hasta el día de corte; un mes posterior al corte compara los dos últimos años que lo tienen.
+    const mes = sy.per === 'mes' ? (sy.month || C.m) : null;
+    const Y = mes && mes > C.m ? C.y - 1 : C.y, P = Y - 1;
+    const gi = grp === 'p' ? 1 : grp === 'c' ? 2 : 0;
+    const val = (o, y) => {
+      if (mes && mes !== C.m) return o.ym?.[y * 100 + mes]?.[gi] || 0;
+      const per = mes ? 'month' : sy.per;
+      return (grp === 'p' ? o.yp?.[y] : grp === 'c' ? o.yc?.[y] : o.y[y])?.[per] || 0;
+    };
     let rows = [...R.byStore.values()].map((o) => {
       const vals = ys.map((y) => val(o, y));
       const a = vals[ys.indexOf(P)] ?? 0, b = vals[ys.indexOf(Y)] ?? 0;
@@ -2242,14 +2252,19 @@
     const key = (r) => (s2.k === 'tienda' ? r.tienda : s2.k === 'cadena' ? r.cadena : s2.k === 'coord' ? r.coord : s2.k === 'p' ? (r.p ?? -Infinity) : s2.k === 'd' ? r.d : r.vals[ys.indexOf(+s2.k.slice(1))] || 0);
     rows = [...rows].sort((x, y) => { const a = key(x), b = key(y); return (typeof a === 'string' ? a.localeCompare(b, 'es') : a - b) * s2.dir; });
     const tot = ys.map((_, i) => rows.reduce((s3, r) => s3 + r.vals[i], 0));
-    return { Y, P, ys, rows, all, chains, coordList, tot, sort: s2, grp };
+    return { Y, P, ys, rows, all, chains, coordList, tot, sort: s2, grp, mes };
   }
 
   function renderStoreYears(F, R) {
     if (!F || !R) return;
     const M = storeYearsModel(F, R), C = F.C;
     $('#syGroup').hidden = !state.hasBrand;
-    const perTxt = { ytd: `acumulado al corte (${C.ytdLabel(C.y)})`, month: `mes de corte (${C.d ? `1–${C.d} ` : ''}${C.monthLabel.toLowerCase()})`, full: 'año completo (el año en curso llega hasta el corte)' }[sy.per];
+    const mesTxt = M.mes ? (M.mes === C.m ? `${MESES_LARGO[M.mes - 1].toLowerCase()} (${C.d ? `1–${C.d}, ` : ''}al corte en todos los años)` : `${MESES_LARGO[M.mes - 1].toLowerCase()}${M.mes > C.m ? ` (${C.y} todavía no llega a este mes)` : ''}`) : '';
+    const perTxt = M.mes ? `mes de ${mesTxt}` : { ytd: `acumulado al corte (${C.ytdLabel(C.y)})`, month: `mes de corte (${C.d ? `1–${C.d} ` : ''}${C.monthLabel.toLowerCase()})`, full: 'año completo (el año en curso llega hasta el corte)' }[sy.per];
+    const ms = $('#syMonth');
+    ms.hidden = sy.per !== 'mes';
+    if (!ms.options.length) ms.innerHTML = MESES_LARGO.map((n, i) => `<option value="${i + 1}">${n}</option>`).join('');
+    ms.value = String(M.mes || C.m);
     const grpTxt = M.grp === 'p' ? 'Venta Paraíso' : M.grp === 'c' ? 'Venta Competencia' : 'Venta';
     $('#ttlStoreYears').textContent = `${grpTxt} por tienda · ${perTxt}`;
     const fill = (sel, list, cur, all) => { sel.innerHTML = `<option value="">${all}</option>` + list.map((x) => `<option${x === cur ? ' selected' : ''}>${esc(x)}</option>`).join(''); };
@@ -2267,7 +2282,7 @@
     const LIM = 400;
     const body = M.rows.slice(0, LIM).map((r) => `<tr><td>${esc(r.tienda)}</td><td>${esc(r.cadena)}</td><td>${esc(r.coord)}</td>${r.vals.map((v, i) => `<td class="num ${M.ys[i] === M.Y ? 'sep' : ''}">${v ? money(v) : '—'}</td>`).join('')}${hasP ? `<td class="num ${dirCls(r.p)}">${r.p == null ? (r.b ? 'nueva' : '—') : pct(r.p)}</td><td class="num ${dirCls(r.d)}">${signMoney(r.d)}</td>` : ''}</tr>`).join('');
     const ta = M.tot[M.ys.indexOf(M.P)] || 0, tb = M.tot[M.ys.indexOf(M.Y)] || 0;
-    const foot = `<tr><td colspan="3">Total ${esc(grpTxt)} (${num(M.rows.length)} tiendas)</td>${M.tot.map((v) => `<td class="num">${money(v)}</td>`).join('')}${hasP ? `<td class="num">${ta ? pct(varPct(tb, ta)) : '—'}</td><td class="num">${signMoney(tb - ta)}</td>` : ''}</tr>`;
+    const foot = `<tr><td colspan="3">Total ${esc(grpTxt)} (${num(M.rows.length)} tiendas)</td>${M.tot.map((v) => `<td class="num">${v ? money(v) : '—'}</td>`).join('')}${hasP ? `<td class="num">${ta ? pct(varPct(tb, ta)) : '—'}</td><td class="num">${signMoney(tb - ta)}</td>` : ''}</tr>`;
     $('#tblStoreYears').innerHTML = `<thead>${head}</thead><tbody>${body || `<tr><td colspan="${5 + M.ys.length}" class="muted">Sin tiendas para estos filtros.</td></tr>`}</tbody><tfoot>${foot}</tfoot>`;
     $('#syMore').hidden = M.rows.length <= LIM;
     $('#syMore').textContent = `Se muestran ${num(LIM)} de ${num(M.rows.length)} tiendas. Usa los filtros o descarga el Excel para verlas todas.`;
@@ -2288,6 +2303,7 @@
     const rerender = () => renderStoreYears(lastF, lastR);
     $('#syGroup').addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (!b) return; sy.group = b.dataset.g; $$('#syGroup [data-g]').forEach((x) => x.classList.toggle('on', x === b)); rerender(); });
     $('#syPer').addEventListener('click', (e) => { const b = e.target.closest('[data-p]'); if (!b) return; sy.per = b.dataset.p; $$('#syPer [data-p]').forEach((x) => x.classList.toggle('on', x === b)); rerender(); });
+    $('#syMonth').addEventListener('change', (e) => { sy.month = +e.target.value; rerender(); });
     $('#syChain').addEventListener('change', (e) => { sy.chain = e.target.value; rerender(); });
     $('#syCoord').addEventListener('change', (e) => { sy.coord = e.target.value; rerender(); });
     $('#syShow').addEventListener('change', (e) => { sy.show = e.target.value; rerender(); });
