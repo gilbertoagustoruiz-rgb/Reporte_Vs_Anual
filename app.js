@@ -577,7 +577,7 @@
       serverData = await api('/api/data' + accQuery());
       cmp.data = null; cmp.cache = null;
       const firstLoad = !state.loadedOnce; state.loadedOnce = true;
-      api('/api/coordinadores' + accQuery()).then((r) => { coordData = r; renderCoord(); fillCoordList(); }).catch(() => {});
+      api('/api/coordinadores' + accQuery()).then((r) => { coordData = r; renderCoord(); fillCoordList(); renderStoreYears(lastF, lastR); }).catch(() => {});
       applyServerData(serverData);
       renderScope();
       st.hidden = true;
@@ -958,8 +958,10 @@
         if (!o) map.set(key, (o = { ...base, y: {}, yp: {} }));
         const oy = o.y[r.y] || (o.y[r.y] = blank());
         oy.full += r.v; if (ytd) oy.ytd += r.v; if (mo) oy.month += r.v; if (wk) oy.week += r.v;
-        if (r.tipo === 'paraiso') {
-          const op = o.yp[r.y] || (o.yp[r.y] = blank());
+        if (r.tipo === 'paraiso' || r.tipo === 'competencia') {
+          const gk = r.tipo === 'paraiso' ? 'yp' : 'yc';
+          const g = o[gk] || (o[gk] = {});
+          const op = g[r.y] || (g[r.y] = blank());
           op.full += r.v; if (ytd) op.ytd += r.v; if (mo) op.month += r.v; if (wk) op.week += r.v;
         }
       }
@@ -976,7 +978,11 @@
         if (!o) map.set(key, (o = { ...base, y: {}, yp: {} }));
         const oy = o.y[r.y] || (o.y[r.y] = blank());
         oy.month += r.v; oy.ytd += r.v;
-        if (r.tipo === 'paraiso') { const op = o.yp[r.y] || (o.yp[r.y] = blank()); op.month += r.v; op.ytd += r.v; }
+        if (r.tipo === 'paraiso' || r.tipo === 'competencia') {
+          const gk = r.tipo === 'paraiso' ? 'yp' : 'yc';
+          const g = o[gk] || (o[gk] = {});
+          const op = g[r.y] || (g[r.y] = blank()); op.month += r.v; op.ytd += r.v;
+        }
       }
     }
     return { byYear, byYM, byYW, byChain, byStore, maxW };
@@ -2201,7 +2207,97 @@
         ${showShare && sh != null ? `<div class="tl-row"><span>Part. Paraíso</span><b>${fmtPct.format(sh)}</b></div>` : ''}
         <div class="tl-bar" aria-hidden="true"><i style="width:${(Yo.ytd / max) * 100}%"></i></div>
       </li>`;
-    }).join('');
+    }).join('');    renderStoreYears(F, R);
+  }
+
+  // ---------------------------------------------------------------- Por año: comparativa por tienda
+  // Venta Paraíso y Venta Competencia siempre por separado (nunca sumadas).
+  const sy = { group: 'p', per: 'ytd', chain: '', coord: '', q: '', show: 'all', sort: null };
+  const coordOfStore = () => {
+    const m = new Map();
+    for (const t of coordData?.tiendas || []) m.set(t.cadena + '\u0001' + t.tienda, t.coordinador);
+    return m;
+  };
+  function storeYearsModel(F, R) {
+    const C = F.C, Y = C.y, P = Y - 1, ys = F.years;
+    const grp = state.hasBrand ? sy.group : 'all';
+    const coords = coordOfStore();
+    const val = (o, y) => (grp === 'p' ? o.yp?.[y] : grp === 'c' ? o.yc?.[y] : o.y[y])?.[sy.per] || 0;
+    let rows = [...R.byStore.values()].map((o) => {
+      const vals = ys.map((y) => val(o, y));
+      const a = vals[ys.indexOf(P)] ?? 0, b = vals[ys.indexOf(Y)] ?? 0;
+      return { tienda: o.tienda, cadena: o.cadena, coord: coords.get(o.cadena + '\u0001' + o.tienda) || '—', vals, a, b, d: b - a, p: a ? varPct(b, a) : null };
+    }).filter((r) => r.vals.some((v) => v));
+    const chains = [...new Set(rows.map((r) => r.cadena))].sort((x, y) => x.localeCompare(y, 'es'));
+    const coordList = [...new Set(rows.map((r) => r.coord))].sort((x, y) => x.localeCompare(y, 'es'));
+    if (sy.chain) rows = rows.filter((r) => r.cadena === sy.chain);
+    if (sy.coord) rows = rows.filter((r) => r.coord === sy.coord);
+    if (sy.q) { const q = norm(sy.q); rows = rows.filter((r) => norm(`${r.tienda} ${r.cadena} ${r.coord}`).includes(q)); }
+    const all = rows;
+    if (sy.show === 'up') rows = rows.filter((r) => r.d > 0);
+    if (sy.show === 'down') rows = rows.filter((r) => r.d < 0);
+    if (sy.show === 'new') rows = rows.filter((r) => !r.a && r.b);
+    if (sy.show === 'lost') rows = rows.filter((r) => r.a && !r.b);
+    const s2 = sy.sort || { k: 'y' + Y, dir: -1 };
+    const key = (r) => (s2.k === 'tienda' ? r.tienda : s2.k === 'cadena' ? r.cadena : s2.k === 'coord' ? r.coord : s2.k === 'p' ? (r.p ?? -Infinity) : s2.k === 'd' ? r.d : r.vals[ys.indexOf(+s2.k.slice(1))] || 0);
+    rows = [...rows].sort((x, y) => { const a = key(x), b = key(y); return (typeof a === 'string' ? a.localeCompare(b, 'es') : a - b) * s2.dir; });
+    const tot = ys.map((_, i) => rows.reduce((s3, r) => s3 + r.vals[i], 0));
+    return { Y, P, ys, rows, all, chains, coordList, tot, sort: s2, grp };
+  }
+
+  function renderStoreYears(F, R) {
+    if (!F || !R) return;
+    const M = storeYearsModel(F, R), C = F.C;
+    $('#syGroup').hidden = !state.hasBrand;
+    const perTxt = { ytd: `acumulado al corte (${C.ytdLabel(C.y)})`, month: `mes de corte (${C.d ? `1–${C.d} ` : ''}${C.monthLabel.toLowerCase()})`, full: 'año completo (el año en curso llega hasta el corte)' }[sy.per];
+    const grpTxt = M.grp === 'p' ? 'Venta Paraíso' : M.grp === 'c' ? 'Venta Competencia' : 'Venta';
+    $('#ttlStoreYears').textContent = `${grpTxt} por tienda · ${perTxt}`;
+    const fill = (sel, list, cur, all) => { sel.innerHTML = `<option value="">${all}</option>` + list.map((x) => `<option${x === cur ? ' selected' : ''}>${esc(x)}</option>`).join(''); };
+    fill($('#syChain'), M.chains, sy.chain, 'Todas las cadenas');
+    fill($('#syCoord'), M.coordList, sy.coord, 'Todos los coordinadores');
+    const hasP = M.ys.includes(M.P);
+    const up = M.all.filter((r) => r.d > 0).length, down = M.all.filter((r) => r.d < 0).length;
+    const nuevas = M.all.filter((r) => !r.a && r.b).length, perdidas = M.all.filter((r) => r.a && !r.b).length;
+    $('#sySummary').innerHTML = hasP
+      ? `<b>${num(M.all.length)}</b> tiendas · <span class="up">${num(up)} crecen</span> · <span class="down">${num(down)} caen</span> frente a ${M.P}${nuevas ? ` · ${num(nuevas)} nuevas en ${M.Y}` : ''}${perdidas ? ` · ${num(perdidas)} sin venta en ${M.Y}` : ''}`
+      : `<b>${num(M.all.length)}</b> tiendas`;
+    const arrow = (k) => (M.sort.k === k ? `<span class="arrow">${M.sort.dir > 0 ? '▲' : '▼'}</span>` : '');
+    const th = (k, t, numCol) => `<th class="${numCol ? 'num' : ''}" data-sy-sort="${k}">${t}${arrow(k)}</th>`;
+    const head = `<tr>${th('tienda', 'Tienda')}${th('cadena', 'Cadena')}${th('coord', 'Coordinador')}${M.ys.map((y) => th('y' + y, String(y), true)).join('')}${hasP ? th('p', `Var % ${M.Y} vs ${M.P}`, true) + th('d', 'Var S/', true) : ''}</tr>`;
+    const LIM = 400;
+    const body = M.rows.slice(0, LIM).map((r) => `<tr><td>${esc(r.tienda)}</td><td>${esc(r.cadena)}</td><td>${esc(r.coord)}</td>${r.vals.map((v, i) => `<td class="num ${M.ys[i] === M.Y ? 'sep' : ''}">${v ? money(v) : '—'}</td>`).join('')}${hasP ? `<td class="num ${dirCls(r.p)}">${r.p == null ? (r.b ? 'nueva' : '—') : pct(r.p)}</td><td class="num ${dirCls(r.d)}">${signMoney(r.d)}</td>` : ''}</tr>`).join('');
+    const ta = M.tot[M.ys.indexOf(M.P)] || 0, tb = M.tot[M.ys.indexOf(M.Y)] || 0;
+    const foot = `<tr><td colspan="3">Total ${esc(grpTxt)} (${num(M.rows.length)} tiendas)</td>${M.tot.map((v) => `<td class="num">${money(v)}</td>`).join('')}${hasP ? `<td class="num">${ta ? pct(varPct(tb, ta)) : '—'}</td><td class="num">${signMoney(tb - ta)}</td>` : ''}</tr>`;
+    $('#tblStoreYears').innerHTML = `<thead>${head}</thead><tbody>${body || `<tr><td colspan="${5 + M.ys.length}" class="muted">Sin tiendas para estos filtros.</td></tr>`}</tbody><tfoot>${foot}</tfoot>`;
+    $('#syMore').hidden = M.rows.length <= LIM;
+    $('#syMore').textContent = `Se muestran ${num(LIM)} de ${num(M.rows.length)} tiendas. Usa los filtros o descarga el Excel para verlas todas.`;
+  }
+
+  function storeYearsAOA() {
+    const M = storeYearsModel(lastF, lastR);
+    const hasP = M.ys.includes(M.P);
+    return {
+      head: ['Tienda', 'Cadena', 'Coordinador', ...M.ys.map(String), ...(hasP ? [`Var % ${M.Y} vs ${M.P}`, 'Var S/'] : [])],
+      rows: M.rows.map((r) => [r.tienda, r.cadena, r.coord, ...r.vals, ...(hasP ? [r.p, r.d] : [])]),
+      foot: [['Total', '', '', ...M.tot, ...(hasP ? [varPct(M.tot[M.ys.indexOf(M.Y)], M.tot[M.ys.indexOf(M.P)]), M.tot[M.ys.indexOf(M.Y)] - M.tot[M.ys.indexOf(M.P)]] : [])]],
+      types: ['t', 't', 't', ...M.ys.map(() => '$'), ...(hasP ? ['%', '$'] : [])],
+    };
+  }
+
+  function initStoreYears() {
+    const rerender = () => renderStoreYears(lastF, lastR);
+    $('#syGroup').addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (!b) return; sy.group = b.dataset.g; $$('#syGroup [data-g]').forEach((x) => x.classList.toggle('on', x === b)); rerender(); });
+    $('#syPer').addEventListener('click', (e) => { const b = e.target.closest('[data-p]'); if (!b) return; sy.per = b.dataset.p; $$('#syPer [data-p]').forEach((x) => x.classList.toggle('on', x === b)); rerender(); });
+    $('#syChain').addEventListener('change', (e) => { sy.chain = e.target.value; rerender(); });
+    $('#syCoord').addEventListener('change', (e) => { sy.coord = e.target.value; rerender(); });
+    $('#syShow').addEventListener('change', (e) => { sy.show = e.target.value; rerender(); });
+    $('#sySearch').addEventListener('input', (e) => { sy.q = e.target.value; rerender(); });
+    $('#tblStoreYears').addEventListener('click', (e) => {
+      const h = e.target.closest('[data-sy-sort]'); if (!h) return;
+      const k = h.dataset.sySort, cur = sy.sort || { k: 'y' + lastF.C.y, dir: -1 };
+      sy.sort = { k, dir: cur.k === k ? -cur.dir : ['tienda', 'cadena', 'coord'].includes(k) ? 1 : -1 };
+      rerender();
+    });
   }
 
   // ---------------------------------------------------------------- resumen (dashboard inicial)
@@ -2972,6 +3068,7 @@
     if (v === 'anual') {
       const out = [{ name: 'Por año', title: 'Evaluación por año', T: yearsAOA(F, R) }];
       if (F.showShare) out.push({ name: 'Paraíso vs Competencia', title: 'Paraíso vs Competencia por año', T: groupsAOA(F, R) });
+      out.push({ name: 'Por tienda', title: $('#ttlStoreYears').textContent, T: storeYearsAOA() });
       return out;
     }
     if (v === 'apk') return apkSheets();
@@ -3296,6 +3393,7 @@
     initAdmin();
     initMail();
     initApk();
+    initStoreYears();
   }
 
   // Exponer funciones de parseo para pruebas automáticas.

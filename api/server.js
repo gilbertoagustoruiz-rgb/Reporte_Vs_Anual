@@ -392,7 +392,12 @@ app.get('/api/coordinadores', wrap(auth), wrap(async (req, res) => {
   const r = await pool.query(`SELECT coordinador, count(DISTINCT tienda)::int AS tiendas, round(sum(venta))::float8 AS venta FROM ${SCHEMA}.ventas_tienda_dia
     WHERE coordinador <> '' AND ${cond} GROUP BY coordinador ORDER BY coordinador`, ps);
   const rep = scope == null ? await pool.query(`SELECT original, nuevo FROM ${SCHEMA}.reemplazos WHERE tipo = 'coordinador' ORDER BY original`) : { rows: [] };
-  res.json({ coordinadores: r.rows, reemplazos: rep.rows });
+  // Coordinador actual de cada tienda (el del año más reciente con detalle por tienda).
+  const ps2 = [];
+  const cond2 = scope == null ? 'true' : scopeSql(scope, ps2, true);
+  const t = await pool.query(`SELECT cadena, tienda, (array_agg(coordinador ORDER BY mes DESC, dia DESC))[1] AS coordinador FROM ${SCHEMA}.ventas_tienda_dia
+    WHERE coordinador <> '' AND anio = (SELECT max(anio) FROM ${SCHEMA}.ventas_tienda_dia) AND ${cond2} GROUP BY cadena, tienda`, ps2);
+  res.json({ coordinadores: r.rows, reemplazos: rep.rows, tiendas: t.rows });
 }));
 
 // Reemplazar el nombre de un coordinador: se aplica a lo ya guardado y a las próximas cargas.

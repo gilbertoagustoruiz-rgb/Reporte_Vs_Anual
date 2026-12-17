@@ -733,3 +733,13 @@ body.pdf-mode .table-wrap { max-height: none !important; overflow: visible !impo
 .tbl th.grp { text-align: center; border-bottom: 1px solid var(--border); }
 @media (max-width: 900px) { .apk-week-grid { grid-template-columns: 1fr; } }
 .tbl tfoot .cap { color: #fff !important; }
+
+/* Por año: comparativa por tienda */
+.sy-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+.sy-tools select, .sy-tools input { font: 500 13px "Plus Jakarta Sans", sans-serif; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--text); }
+.sy-tools input { flex: 1; min-width: 200px; max-width: 360px; }
+.sy-summary { margin: 4px 0 10px; font-size: 13px; color: var(--text-2); }
+.sy-summary .up { color: #0E8F6B; font-weight: 700; } .sy-summary .down { color: #D42E43; font-weight: 700; }
+.sy-table { max-height: 620px; overflow: auto; }
+.sy-table th[data-sy-sort] { cursor: pointer; user-select: none; position: sticky; top: 0; }
+.sy-table th[data-sy-sort]:hover { text-decoration: underline; }

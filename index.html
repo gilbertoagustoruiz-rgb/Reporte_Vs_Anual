@@ -392,6 +392,40 @@
         </article>
       </section>
 
+      <section class="story" id="storeYearsCard">
+        <h2 class="story-title">Comparativa por tienda</h2>
+        <article class="panel">
+          <div class="panel-head"><h3 id="ttlStoreYears">Venta por tienda</h3></div>
+          <div class="sy-tools">
+            <div class="seg" id="syGroup" role="tablist" aria-label="Grupo de marcas">
+              <button type="button" class="on" data-g="p">Venta Paraíso</button>
+              <button type="button" data-g="c">Venta Competencia</button>
+            </div>
+            <div class="seg" id="syPer" role="tablist" aria-label="Período">
+              <button type="button" class="on" data-p="ytd">Acumulado al corte</button>
+              <button type="button" data-p="month">Mes de corte</button>
+              <button type="button" data-p="full">Año completo</button>
+            </div>
+          </div>
+          <div class="sy-tools">
+            <select id="syChain" aria-label="Cadena"></select>
+            <select id="syCoord" aria-label="Coordinador"></select>
+            <select id="syShow" aria-label="Mostrar">
+              <option value="all">Todas las tiendas</option>
+              <option value="up">Solo las que crecen</option>
+              <option value="down">Solo las que caen</option>
+              <option value="new">Nuevas este año</option>
+              <option value="lost">Sin venta este año</option>
+            </select>
+            <input type="search" id="sySearch" placeholder="Buscar tienda, cadena o coordinador…" aria-label="Buscar tienda">
+          </div>
+          <p class="sy-summary" id="sySummary"></p>
+          <div class="table-wrap sy-table"><table id="tblStoreYears" class="tbl cmp"></table></div>
+          <p class="note" id="syMore" hidden></p>
+          <p class="note">Toca el título de una columna para ordenar. Venta Paraíso y Venta Competencia se muestran por separado, nunca sumadas.</p>
+        </article>
+      </section>
+
       <section class="story">
         <h2 class="story-title">Tabla completa</h2>
         <article class="panel">
