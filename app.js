@@ -1262,34 +1262,76 @@
     const L = F.lab || anualLabels(C, 0);
     $('#ttlYtdChart').textContent = L.chart1; $('#subYtdChart').textContent = L.chart1sub;
     $('#ttlFullChart').textContent = L.chart2; $('#subFullChart').textContent = L.chart2sub;
-    const bar = (field, id, key) => upsertChart(key, id, {
-      type: 'bar',
-      data: { labels: F.years.map(String), datasets: [{ data: F.years.map((y) => R.byYear.get(y)[field]), backgroundColor: F.years.map(yearColor), borderRadius: 4, borderSkipped: 'bottom', barPercentage: 0.6 }] },
-      options: {
-        responsive: true, maintainAspectRatio: false, animation: { duration: 250 },
-        plugins: {
-          legend: { display: false },
-          tooltip: { callbacks: { label: (c) => { const y = F.years[c.dataIndex], P = R.byYear.get(y - 1); const v = c.parsed.y; return ` ${money(v)}` + (P ? `  (${pct(varPct(v, P[field]))} vs ${y - 1})` : ''); } } },
+    // Barras con el monto de cada año y una línea con la variación frente al año anterior.
+    // La línea usa una escala propia oculta (sin segundo eje visible): cada punto lleva su % escrito.
+    const yearChart = (key, id, vals, noVarIdx = -1) => {
+      const vars = vals.map((v, i) => (i && vals[i - 1] && i !== noVarIdx ? varPct(v, vals[i - 1]) : null));
+      const vv = vars.filter((x) => x != null);
+      const vMin = Math.min(0, ...vv), vMax = Math.max(0, ...vv), span = Math.max(vMax - vMin, 0.05);
+      const maxBar = Math.max(1, ...vals);
+      const labels = {
+        id: 'yearLabels',
+        afterDatasetsDraw(c) {
+          const x = c.ctx; x.save(); x.textAlign = 'center';
+          // Monto dentro de la parte alta de cada barra (o encima si la barra es baja).
+          c.getDatasetMeta(0).data.forEach((bar, i) => {
+            const v = vals[i]; if (!v) return;
+            const t = moneyShort(v), h = bar.base - bar.y;
+            x.font = '700 12px "Plus Jakarta Sans", sans-serif';
+            if (h > 26) { x.fillStyle = '#fff'; x.textBaseline = 'top'; x.fillText(t, bar.x, bar.y + 7); }
+            else { x.fillStyle = '#1B1F4B'; x.textBaseline = 'bottom'; x.fillText(t, bar.x, bar.y - 4); }
+          });
+          // Variación sobre cada punto de la línea.
+          c.getDatasetMeta(1).data.forEach((pt, i) => {
+            const v = vars[i]; if (v == null) return;
+            const t = (v > 0 ? '+' : '') + (v * 100).toFixed(1) + '%';
+            x.font = '700 12px "Plus Jakarta Sans", sans-serif'; x.textBaseline = 'bottom';
+            const w = x.measureText(t).width;
+            x.fillStyle = 'rgba(255,255,255,.92)'; x.fillRect(pt.x - w / 2 - 4, pt.y - 25, w + 8, 18);
+            x.fillStyle = v >= 0 ? '#0E8F6B' : '#D42E43'; x.fillText(t, pt.x, pt.y - 9);
+          });
+          x.restore();
         },
-        scales: { x: { grid: { display: false }, ticks: { color: TICK } }, y: { beginAtZero: true, grid: { color: GRID }, border: { display: false }, ticks: { color: TICK, callback: moneyTick } } },
-      },
-    });
-    bar('ytd', 'chartYears', 'y1');
+      };
+      state.charts[key]?.destroy();
+      const cfg = {
+        data: {
+          labels: F.years.map(String),
+          datasets: [
+            { type: 'bar', label: 'Venta', data: vals, backgroundColor: F.years.map(yearColor), borderRadius: 4, borderSkipped: 'bottom', barPercentage: 0.6, yAxisID: 'y', order: 2 },
+            { type: 'line', label: 'Variación', data: vars, yAxisID: 'yv', borderColor: '#1B1F4B', borderWidth: 2, tension: 0.25, spanGaps: false, order: 1,
+              pointRadius: 5, pointHoverRadius: 6, pointBackgroundColor: vars.map((v) => (v == null ? 'transparent' : v >= 0 ? '#0E8F6B' : '#D42E43')), pointBorderColor: '#fff', pointBorderWidth: 2 },
+          ],
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false, animation: $('#' + id).offsetParent ? { duration: 250 } : false,
+          layout: { padding: { top: 6 } },
+          plugins: {
+            legend: { display: false },
+            tooltip: { callbacks: { label: (c) => (c.datasetIndex === 0 ? ` Venta: ${money(c.parsed.y)}` : vars[c.dataIndex] == null ? null : ` Variación vs ${F.years[c.dataIndex] - 1}: ${pct(vars[c.dataIndex])}`) } },
+          },
+          scales: {
+            x: { grid: { display: false }, ticks: { color: TICK } },
+            // Las barras ocupan la parte baja; arriba queda espacio para la línea de variación.
+            y: { beginAtZero: true, suggestedMax: maxBar * 1.5, grid: { color: GRID }, border: { display: false }, ticks: { color: TICK, callback: moneyTick, maxTicksLimit: 6 } },
+            yv: { display: false, min: vMin - span * 2.6, max: vMax + span * 0.55 },
+          },
+        },
+        plugins: [labels],
+      };
+      state.charts[key] = new Chart($('#' + id), cfg);
+    };
+    const C0 = F.C;
+    yearChart('y1', 'chartYears', F.years.map((y) => R.byYear.get(y).ytd));
     if (L.mes) {
       // Segundo gráfico en modo mes: acumulado de enero hasta el mes elegido.
       $('#ttlFullChart').textContent = L.accLabel;
       $('#subFullChart').textContent = L.fair ? 'Cada año sumado del 1 de enero al mismo día de corte.' : `Cada año sumado de enero a ${L.name.toLowerCase()} completo.`;
-      const vals = F.years.map((y) => L.acc(y));
-      upsertChart('y2', 'chartYearsFull', {
-        type: 'bar',
-        data: { labels: F.years.map(String), datasets: [{ data: vals, backgroundColor: F.years.map(yearColor), borderRadius: 4, borderSkipped: 'bottom', barPercentage: 0.6 }] },
-        options: {
-          responsive: true, maintainAspectRatio: false, animation: { duration: 250 },
-          plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => { const i = c.dataIndex, v = c.parsed.y; return ` ${money(v)}` + (i ? `  (${pct(varPct(v, vals[i - 1]))} vs ${F.years[i - 1]})` : ''); } } } },
-          scales: { x: { grid: { display: false }, ticks: { color: TICK } }, y: { beginAtZero: true, grid: { color: GRID }, border: { display: false }, ticks: { color: TICK, callback: moneyTick } } },
-        },
-      });
-    } else bar('full', 'chartYearsFull', 'y2');
+      yearChart('y2', 'chartYearsFull', F.years.map((y) => L.acc(y)));
+    } else {
+      // Año completo: el año en curso llega solo hasta el corte, así que no se le calcula variación.
+      yearChart('y2', 'chartYearsFull', F.years.map((y) => R.byYear.get(y).full), F.years.indexOf(C0.y));
+    }
   }
 
   const COL_PARAISO = '#3D6BFF', COL_COMP = '#B4B9D3';
