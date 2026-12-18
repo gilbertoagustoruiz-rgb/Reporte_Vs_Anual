@@ -2379,7 +2379,7 @@
 
   // ---------------------------------------------------------------- Por año: comparativa por tienda
   // Venta Paraíso y Venta Competencia siempre por separado (nunca sumadas).
-  const sy = { group: 'p', per: 'ytd', chain: '', coord: '', q: '', show: 'all', sort: null };
+  const sy = { group: 'p', per: 'ytd', chain: '', coord: '', q: '', show: 'all', sort: null, by: 'tienda' };
   const coordOfStore = () => {
     const m = new Map();
     for (const t of coordData?.tiendas || []) m.set(t.cadena + '\u0001' + t.tienda, t.coordinador);
@@ -2409,13 +2409,27 @@
     if (sy.chain) rows = rows.filter((r) => r.cadena === sy.chain);
     if (sy.coord) rows = rows.filter((r) => r.coord === sy.coord);
     if (sy.q) { const q = norm(sy.q); rows = rows.filter((r) => norm(`${r.tienda} ${r.cadena} ${r.coord}`).includes(q)); }
+    // Ver por coordinador o por cadena: se suman las tiendas de cada uno (dentro del mismo grupo de marcas).
+    if (sy.by !== 'tienda') {
+      const g = new Map();
+      for (const r of rows) {
+        const k = sy.by === 'coord' ? r.coord : r.cadena;
+        const o = g.get(k) || g.set(k, { name: k, n: 0, nUp: 0, nDown: 0, vals: ys.map(() => 0) }).get(k);
+        o.n++; if (r.d > 0) o.nUp++; if (r.d < 0) o.nDown++;
+        r.vals.forEach((v, i) => (o.vals[i] += v));
+      }
+      rows = [...g.values()].map((o) => {
+        const a = o.vals[ys.indexOf(P)] ?? 0, b = o.vals[ys.indexOf(Y)] ?? 0;
+        return { ...o, tienda: o.name, cadena: o.name, coord: o.name, a, b, d: b - a, p: a ? varPct(b, a) : null };
+      });
+    }
     const all = rows;
     if (sy.show === 'up') rows = rows.filter((r) => r.d > 0);
     if (sy.show === 'down') rows = rows.filter((r) => r.d < 0);
     if (sy.show === 'new') rows = rows.filter((r) => !r.a && r.b);
     if (sy.show === 'lost') rows = rows.filter((r) => r.a && !r.b);
     const s2 = sy.sort || { k: 'y' + Y, dir: -1 };
-    const key = (r) => (s2.k === 'tienda' ? r.tienda : s2.k === 'cadena' ? r.cadena : s2.k === 'coord' ? r.coord : s2.k === 'p' ? (r.p ?? -Infinity) : s2.k === 'd' ? r.d : r.vals[ys.indexOf(+s2.k.slice(1))] || 0);
+    const key = (r) => (s2.k === 'tienda' ? r.tienda : s2.k === 'cadena' ? r.cadena : s2.k === 'coord' ? r.coord : s2.k === 'name' ? r.name : s2.k === 'n' ? r.n : s2.k === 'p' ? (r.p ?? -Infinity) : s2.k === 'd' ? r.d : r.vals[ys.indexOf(+s2.k.slice(1))] || 0);
     rows = [...rows].sort((x, y) => { const a = key(x), b = key(y); return (typeof a === 'string' ? a.localeCompare(b, 'es') : a - b) * s2.dir; });
     const tot = ys.map((_, i) => rows.reduce((s3, r) => s3 + r.vals[i], 0));
     return { Y, P, ys, rows, all, chains, coordList, tot, sort: s2, grp, mes, modMes };
@@ -2433,7 +2447,8 @@
     if (!ms.options.length) ms.innerHTML = MESES_LARGO.map((n, i) => `<option value="${i + 1}">${n}</option>`).join('');
     ms.value = String(M.mes || C.m);
     const grpTxt = M.grp === 'p' ? 'Venta Paraíso' : M.grp === 'c' ? 'Venta Competencia' : 'Venta';
-    $('#ttlStoreYears').textContent = `${grpTxt} por tienda · ${perTxt}`;
+    const porTxt = sy.by === 'coord' ? 'coordinador' : sy.by === 'cadena' ? 'cadena' : 'tienda';
+    $('#ttlStoreYears').textContent = `${grpTxt} por ${porTxt} · ${perTxt}`;
     const fill = (sel, list, cur, all) => { sel.innerHTML = `<option value="">${all}</option>` + list.map((x) => `<option${x === cur ? ' selected' : ''}>${esc(x)}</option>`).join(''); };
     fill($('#syChain'), M.chains, sy.chain, 'Todas las cadenas');
     fill($('#syCoord'), M.coordList, sy.coord, 'Todos los coordinadores');
@@ -2441,15 +2456,18 @@
     const up = M.all.filter((r) => r.d > 0).length, down = M.all.filter((r) => r.d < 0).length;
     const nuevas = M.all.filter((r) => !r.a && r.b).length, perdidas = M.all.filter((r) => r.a && !r.b).length;
     $('#sySummary').innerHTML = hasP
-      ? `<b>${num(M.all.length)}</b> tiendas · <span class="up">${num(up)} crecen</span> · <span class="down">${num(down)} caen</span> frente a ${M.P}${nuevas ? ` · ${num(nuevas)} nuevas en ${M.Y}` : ''}${perdidas ? ` · ${num(perdidas)} sin venta en ${M.Y}` : ''}`
-      : `<b>${num(M.all.length)}</b> tiendas`;
+      ? `<b>${num(M.all.length)}</b> ${sy.by === 'coord' ? 'coordinadores' : sy.by === 'cadena' ? 'cadenas' : 'tiendas'} · <span class="up">${num(up)} crecen</span> · <span class="down">${num(down)} caen</span> frente a ${M.P}${nuevas ? ` · ${num(nuevas)} nuevas en ${M.Y}` : ''}${perdidas ? ` · ${num(perdidas)} sin venta en ${M.Y}` : ''}`
+      : `<b>${num(M.all.length)}</b> ${sy.by === 'coord' ? 'coordinadores' : sy.by === 'cadena' ? 'cadenas' : 'tiendas'}`;
     const arrow = (k) => (M.sort.k === k ? `<span class="arrow">${M.sort.dir > 0 ? '▲' : '▼'}</span>` : '');
     const th = (k, t, numCol) => `<th class="${numCol ? 'num' : ''}" data-sy-sort="${k}">${t}${arrow(k)}</th>`;
-    const head = `<tr>${th('tienda', 'Tienda')}${th('cadena', 'Cadena')}${th('coord', 'Coordinador')}${M.ys.map((y) => th('y' + y, String(y), true)).join('')}${hasP ? th('p', `Var % ${M.Y} vs ${M.P}`, true) + th('d', 'Var S/', true) : ''}</tr>`;
+    const byT = sy.by === 'tienda', dimName = sy.by === 'coord' ? 'Coordinador' : 'Cadena';
+    const firstHead = byT ? `${th('tienda', 'Tienda')}${th('cadena', 'Cadena')}${th('coord', 'Coordinador')}` : `${th('name', dimName)}${th('n', 'Tiendas', true)}${th('up', 'Crecen / caen', true).replace('data-sy-sort="up"', '')}`;
+    const head = `<tr>${firstHead}${M.ys.map((y) => th('y' + y, String(y), true)).join('')}${hasP ? th('p', `Var % ${M.Y} vs ${M.P}`, true) + th('d', 'Var S/', true) : ''}</tr>`;
     const LIM = 400;
-    const body = M.rows.slice(0, LIM).map((r) => `<tr><td>${esc(r.tienda)}</td><td>${esc(r.cadena)}</td><td>${esc(r.coord)}</td>${r.vals.map((v, i) => `<td class="num ${M.ys[i] === M.Y ? 'sep' : ''}">${v ? money(v) : '—'}</td>`).join('')}${hasP ? `<td class="num ${dirCls(r.p)}">${r.p == null ? (r.b ? 'nueva' : '—') : pct(r.p)}</td><td class="num ${dirCls(r.d)}">${signMoney(r.d)}</td>` : ''}</tr>`).join('');
+    const body = M.rows.slice(0, LIM).map((r) => `<tr>${byT ? `<td>${esc(r.tienda)}</td><td>${esc(r.cadena)}</td><td>${esc(r.coord)}</td>` : `<td><b>${esc(r.name)}</b></td><td class="num">${num(r.n)}</td><td class="num"><span class="up">${num(r.nUp)}</span> / <span class="down">${num(r.nDown)}</span></td>`}${r.vals.map((v, i) => `<td class="num ${M.ys[i] === M.Y ? 'sep' : ''}">${v ? money(v) : '—'}</td>`).join('')}${hasP ? `<td class="num ${dirCls(r.p)}">${r.p == null ? (r.b ? 'nueva' : '—') : pct(r.p)}</td><td class="num ${dirCls(r.d)}">${signMoney(r.d)}</td>` : ''}</tr>`).join('');
     const ta = M.tot[M.ys.indexOf(M.P)] || 0, tb = M.tot[M.ys.indexOf(M.Y)] || 0;
-    const foot = `<tr><td colspan="3">Total ${esc(grpTxt)} (${num(M.rows.length)} tiendas)</td>${M.tot.map((v) => `<td class="num">${v ? money(v) : '—'}</td>`).join('')}${hasP ? `<td class="num">${ta ? pct(varPct(tb, ta)) : '—'}</td><td class="num">${signMoney(tb - ta)}</td>` : ''}</tr>`;
+    const nT = byT ? M.rows.length : M.rows.reduce((a, r) => a + r.n, 0);
+    const foot = `<tr><td colspan="3">Total ${esc(grpTxt)} (${byT ? '' : `${num(M.rows.length)} ${sy.by === 'coord' ? 'coordinadores' : 'cadenas'} · `}${num(nT)} tiendas)</td>${M.tot.map((v) => `<td class="num">${v ? money(v) : '—'}</td>`).join('')}${hasP ? `<td class="num">${ta ? pct(varPct(tb, ta)) : '—'}</td><td class="num">${signMoney(tb - ta)}</td>` : ''}</tr>`;
     $('#tblStoreYears').innerHTML = `<thead>${head}</thead><tbody>${body || `<tr><td colspan="${5 + M.ys.length}" class="muted">Sin tiendas para estos filtros.</td></tr>`}</tbody><tfoot>${foot}</tfoot>`;
     $('#syMore').hidden = M.rows.length <= LIM;
     $('#syMore').textContent = `Se muestran ${num(LIM)} de ${num(M.rows.length)} tiendas. Usa los filtros o descarga el Excel para verlas todas.`;
@@ -2459,10 +2477,10 @@
     const M = storeYearsModel(lastFA, lastRA);
     const hasP = M.ys.includes(M.P);
     return {
-      head: ['Tienda', 'Cadena', 'Coordinador', ...M.ys.map(String), ...(hasP ? [`Var % ${M.Y} vs ${M.P}`, 'Var S/'] : [])],
-      rows: M.rows.map((r) => [r.tienda, r.cadena, r.coord, ...r.vals, ...(hasP ? [r.p, r.d] : [])]),
+      head: [...(sy.by === 'tienda' ? ['Tienda', 'Cadena', 'Coordinador'] : [sy.by === 'coord' ? 'Coordinador' : 'Cadena', 'Tiendas', 'Crecen / caen']), ...M.ys.map(String), ...(hasP ? [`Var % ${M.Y} vs ${M.P}`, 'Var S/'] : [])],
+      rows: M.rows.map((r) => [...(sy.by === 'tienda' ? [r.tienda, r.cadena, r.coord] : [r.name, r.n, `${r.nUp} / ${r.nDown}`]), ...r.vals, ...(hasP ? [r.p, r.d] : [])]),
       foot: [['Total', '', '', ...M.tot, ...(hasP ? [varPct(M.tot[M.ys.indexOf(M.Y)], M.tot[M.ys.indexOf(M.P)]), M.tot[M.ys.indexOf(M.Y)] - M.tot[M.ys.indexOf(M.P)]] : [])]],
-      types: ['t', 't', 't', ...M.ys.map(() => '$'), ...(hasP ? ['%', '$'] : [])],
+      types: [...(sy.by === 'tienda' ? ['t', 't', 't'] : ['t', 'n', 't']), ...M.ys.map(() => '$'), ...(hasP ? ['%', '$'] : [])],
     };
   }
 
@@ -2471,6 +2489,7 @@
     $('#syGroup').addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (!b) return; sy.group = b.dataset.g; $$('#syGroup [data-g]').forEach((x) => x.classList.toggle('on', x === b)); rerender(); });
     $('#syPer').addEventListener('click', (e) => { const b = e.target.closest('[data-p]'); if (!b) return; sy.per = b.dataset.p; $$('#syPer [data-p]').forEach((x) => x.classList.toggle('on', x === b)); rerender(); });
     $('#syMonth').addEventListener('change', (e) => { sy.month = +e.target.value; rerender(); });
+    $('#syBy').addEventListener('click', (e) => { const b = e.target.closest('[data-by]'); if (!b) return; sy.by = b.dataset.by; sy.sort = null; $$('#syBy [data-by]').forEach((x) => x.classList.toggle('on', x === b)); rerender(); });
     $('#syChain').addEventListener('change', (e) => { sy.chain = e.target.value; rerender(); });
     $('#syCoord').addEventListener('change', (e) => { sy.coord = e.target.value; rerender(); });
     $('#syShow').addEventListener('change', (e) => { sy.show = e.target.value; rerender(); });
@@ -2478,7 +2497,7 @@
     $('#tblStoreYears').addEventListener('click', (e) => {
       const h = e.target.closest('[data-sy-sort]'); if (!h) return;
       const k = h.dataset.sySort, cur = sy.sort || { k: 'y' + lastFA.C.y, dir: -1 };
-      sy.sort = { k, dir: cur.k === k ? -cur.dir : ['tienda', 'cadena', 'coord'].includes(k) ? 1 : -1 };
+      sy.sort = { k, dir: cur.k === k ? -cur.dir : ['tienda', 'cadena', 'coord', 'name'].includes(k) ? 1 : -1 };
       rerender();
     });
   }
@@ -3252,7 +3271,7 @@
       const FA = lastFA || F, RA = lastRA || R, ttl = FA.lab?.mes ? ` · ${FA.lab.tlMain}` : '';
       const out = [{ name: 'Por año', title: 'Evaluación por año' + ttl, T: yearsAOA(FA, RA) }];
       if (FA.showShare) out.push({ name: 'Paraíso vs Competencia', title: 'Paraíso vs Competencia por año' + ttl, T: groupsAOA(FA, RA) });
-      out.push({ name: 'Por tienda', title: $('#ttlStoreYears').textContent, T: storeYearsAOA() });
+      out.push({ name: sy.by === 'coord' ? 'Por coordinador' : sy.by === 'cadena' ? 'Por cadena' : 'Por tienda', title: $('#ttlStoreYears').textContent, T: storeYearsAOA() });
       return out;
     }
     if (v === 'apk') return apkSheets();

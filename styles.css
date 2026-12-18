@@ -750,3 +750,4 @@ body.pdf-mode .table-wrap { max-height: none !important; overflow: visible !impo
 .anual-bar select { font: 600 14px "Plus Jakarta Sans", sans-serif; padding: 9px 12px 9px 16px; border: 1px solid var(--border); border-radius: 12px; background: #fff; color: var(--night); min-width: 260px; }
 .anual-bar select:focus { outline: 2px solid var(--sky); outline-offset: 1px; }
 .anual-bar-note { font-size: 13px; color: var(--text-2); }
+.sy-table .up { color: #0E8F6B; font-weight: 700; } .sy-table .down { color: #D42E43; font-weight: 700; }
