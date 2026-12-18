@@ -1059,6 +1059,9 @@
 
   // ---------------------------------------------------------------- Por año: mes a evaluar
   // 0 = acumulado al corte; 1..12 = todo el módulo se calcula con ese mes en cada año.
+  // Color fijo de cada mes (al elegir un mes, todas las barras de todos los años usan ese color).
+  // Sin verdes ni rojos puros: esos colores quedan para "crece" y "cae" en la línea de variación.
+  const MONTH_COLOR = ['#0EA5E9', '#DB2777', '#7C3AED', '#0891B2', '#EA580C', '#4F46E5', '#CA8A04', '#A21CAF', '#0F766E', '#B45309', '#2F5BEA', '#9F1239'];
   function anualLabels(C, mes) {
     if (!mes) return {
       mes: 0, corte: 'al corte', short: 'acum.', kicker: `Evaluación por año · al corte de ${C.d ? `${C.d} de ${C.monthLabel.toLowerCase()}` : C.monthLabel.toLowerCase()}`,
@@ -1107,6 +1110,8 @@
     sel.innerHTML = `<option value="0">Acumulado al corte (1 Ene–${C.d ? `${C.d} ${MESES[C.m - 1]}` : MESES[C.m - 1]})</option>`
       + MESES_LARGO.map((n, i) => `<option value="${i + 1}">${n}${i + 1 === C.m ? ` (al corte, 1–${C.d || ''})` : i + 1 > C.m ? ` (hasta ${C.y - 1})` : ''}</option>`).join('');
     sel.value = String(F.lab.mes || 0);
+    sel.style.borderColor = F.lab.mes ? MONTH_COLOR[F.lab.mes - 1] : '';
+    sel.style.boxShadow = F.lab.mes ? `inset 6px 0 0 ${MONTH_COLOR[F.lab.mes - 1]}` : '';
     $('#anualMesNote').textContent = F.lab.mes ? (F.lab.mes > C.m ? `${C.y} todavía no llega a ${F.lab.name.toLowerCase()}: se compara ${C.y - 1} con los años anteriores.` : F.lab.fair ? `Mes en curso: todos los años se cortan en el mismo día (${C.d}).` : '') : '';
     renderKpis(F, R);
     renderAnual(F, R);
@@ -1305,7 +1310,7 @@
         data: {
           labels: F.years.map(String),
           datasets: [
-            { type: 'bar', label: 'Venta', data: vals, backgroundColor: F.years.map(yearColor), borderRadius: 6, borderSkipped: 'bottom', barPercentage: 0.94, categoryPercentage: 0.9, yAxisID: 'y', order: 2 },
+            { type: 'bar', label: 'Venta', data: vals, backgroundColor: F.years.map((y) => (L.mes ? MONTH_COLOR[L.mes - 1] : yearColor(y))), borderRadius: 6, borderSkipped: 'bottom', barPercentage: 0.94, categoryPercentage: 0.9, yAxisID: 'y', order: 2 },
             { type: 'line', label: 'Variación', data: vars, yAxisID: 'yv', borderColor: '#1B1F4B', borderWidth: 2.5, tension: 0.25, spanGaps: false, order: 1,
               pointRadius: 5, pointHoverRadius: 6, pointBackgroundColor: vars.map((v) => (v == null ? 'transparent' : v >= 0 ? '#0E8F6B' : '#D42E43')), pointBorderColor: '#fff', pointBorderWidth: 2 },
           ],
@@ -2361,7 +2366,7 @@
       const d = Po ? varPct(Yo.ytd, Po.ytd) : null;
       const sh = Yo.p.ytd + Yo.c.ytd > 0 ? Yo.p.ytd / (Yo.p.ytd + Yo.c.ytd) : null;
       const badge = y === Y ? `<span class="tl-badge now">${L.nowBadge}</span>` : y === best ? `<span class="tl-badge best">${L.bestPhrase.charAt(0).toUpperCase() + L.bestPhrase.slice(1)}</span>` : '<span class="tl-badge ghost" aria-hidden="true">&nbsp;</span>';
-      return `<li class="tl ${y === Y ? 'now' : ''}" style="--tc:${yearColor(y)}">
+      return `<li class="tl ${y === Y ? 'now' : ''}" style="--tc:${L.mes ? MONTH_COLOR[L.mes - 1] : yearColor(y)}">
         <span class="tl-year">${y}</span>${badge}
         <div class="tl-row"><span>${L.tlMain}</span><b>${moneyShort(Yo.ytd)}</b></div>
         <div class="tl-row"><span>vs año anterior</span><span class="tl-delta ${dirCls(d)}">${d == null ? '—' : pct(d)}</span></div>
