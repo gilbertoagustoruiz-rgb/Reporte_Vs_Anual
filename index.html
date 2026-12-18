@@ -351,9 +351,14 @@
 
     <!-- ============ POR AÑO ============ -->
     <section id="view-anual" class="view" data-analysis>
+      <div class="anual-bar">
+        <label for="anualMes">Evaluar</label>
+        <select id="anualMes" aria-label="Mes a evaluar en todo el módulo"></select>
+        <span class="anual-bar-note" id="anualMesNote"></span>
+      </div>
       <header class="hero">
         <div class="hero-copy">
-          <p class="hero-kicker">Evaluación por año · al corte de <span id="anualCut"></span></p>
+          <p class="hero-kicker" id="anualKicker">Evaluación por año · al corte de <span id="anualCut"></span></p>
           <h2 class="hero-line" id="anualHeadline"></h2>
           <p class="hero-sub" id="anualSub"></p>
         </div>
@@ -370,12 +375,12 @@
         <div class="pair">
           <article class="panel">
             <h3 id="ttlYtdChart">Acumulado al corte por año</h3>
-            <p class="panel-sub">Cada año sumado hasta el mismo punto del calendario.</p>
+            <p class="panel-sub" id="subYtdChart">Cada año sumado hasta el mismo punto del calendario.</p>
             <div class="chart-box sym"><canvas id="chartYears" role="img" aria-label="Venta acumulada al corte por año"></canvas></div>
           </article>
           <article class="panel">
-            <h3>Año completo por año</h3>
-            <p class="panel-sub">El año en curso llega solo hasta el corte.</p>
+            <h3 id="ttlFullChart">Año completo por año</h3>
+            <p class="panel-sub" id="subFullChart">El año en curso llega solo hasta el corte.</p>
             <div class="chart-box sym"><canvas id="chartYearsFull" role="img" aria-label="Venta de año completo por año"></canvas></div>
           </article>
         </div>
@@ -384,7 +389,7 @@
       <section class="story" id="groupsCard" hidden>
         <h2 class="story-title">Paraíso frente a la competencia</h2>
         <article class="panel">
-          <div class="panel-head"><h3>Venta acumulada al corte por grupo</h3><span class="legend" id="groupLegend"></span></div>
+          <div class="panel-head"><h3 id="ttlGroups">Venta acumulada al corte por grupo</h3><span class="legend" id="groupLegend"></span></div>
           <div class="chart-box tall"><canvas id="chartGroups" role="img" aria-label="Venta Paraíso y venta competencia por año"></canvas></div>
           <div class="panel-head sub"><h4>Paraíso vs Competencia por año</h4><button class="btn" data-copy="groups">Copiar tabla</button></div>
           <div class="table-wrap"><table id="tblGroups" class="tbl cmp"></table></div>

@@ -743,3 +743,10 @@ body.pdf-mode .table-wrap { max-height: none !important; overflow: visible !impo
 .sy-table { max-height: 620px; overflow: auto; }
 .sy-table th[data-sy-sort] { cursor: pointer; user-select: none; position: sticky; top: 0; }
 .sy-table th[data-sy-sort]:hover { text-decoration: underline; }
+
+/* Por año: mes a evaluar */
+.anual-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; }
+.anual-bar label { font: 700 14px "Sora", sans-serif; color: var(--night); }
+.anual-bar select { font: 600 14px "Plus Jakarta Sans", sans-serif; padding: 9px 12px; border: 1px solid var(--border); border-radius: 12px; background: #fff; color: var(--night); min-width: 260px; }
+.anual-bar select:focus { outline: 2px solid var(--sky); outline-offset: 1px; }
+.anual-bar-note { font-size: 13px; color: var(--text-2); }

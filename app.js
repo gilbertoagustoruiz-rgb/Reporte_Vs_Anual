@@ -577,7 +577,7 @@
       serverData = await api('/api/data' + accQuery());
       cmp.data = null; cmp.cache = null;
       const firstLoad = !state.loadedOnce; state.loadedOnce = true;
-      api('/api/coordinadores' + accQuery()).then((r) => { coordData = r; renderCoord(); fillCoordList(); renderStoreYears(lastF, lastR); }).catch(() => {});
+      api('/api/coordinadores' + accQuery()).then((r) => { coordData = r; renderCoord(); fillCoordList(); renderStoreYears(lastFA, lastRA); }).catch(() => {});
       applyServerData(serverData);
       renderScope();
       st.hidden = true;
@@ -1004,6 +1004,15 @@
   // types: t texto · $ soles · % variación con signo · p porcentaje · n número
   function yearsAOA(F, R) {
     const { C } = F;
+    if (F.lab?.mes) {
+      const L = F.lab;
+      const head = ['Año', L.tlMain, 'Var S/', 'Var %', L.full, 'Var %', 'Tiendas con venta'];
+      const rows = F.years.map((y) => {
+        const Y = R.byYear.get(y), P = R.byYear.get(y - 1);
+        return [String(y) + (y === C.y && L.fair ? ' *' : ''), Y.ytd, P ? Y.ytd - P.ytd : null, P ? varPct(Y.ytd, P.ytd) : null, Y.full, P && !(y === C.y && L.fair) ? varPct(Y.full, P.full) : null, Y.stores.size];
+      });
+      return { head, rows, foot: [], types: ['t', '$', '$', '%', '$', '%', 'n'], varCols: [2, 3, 5] };
+    }
     const head = ['Año', 'Año completo', 'Var %', `Acumulado al corte`, 'Var S/', 'Var %', `Mes de corte (${MESES[C.m - 1]})`, 'Var %'];
     const types = ['t', '$', '%', '$', '$', '%', '$', '%'];
     if (C.hasW) { head.push(`Semana ${C.w}`, 'Var %'); types.push('$', '%'); }
@@ -1022,6 +1031,16 @@
   function groupsAOA(F, R) {
     const { C } = F;
     const share = (G, A, k) => (G[k] + A[k] > 0 ? G[k] / (G[k] + A[k]) : null);
+    if (F.lab?.mes) {
+      const s2 = F.lab.short;
+      const head = ['Año', `Venta Paraíso (${s2})`, 'Var %', `Venta Competencia (${s2})`, 'Var %', `Part. Paraíso (${s2})`, 'Var pp', 'Venta Paraíso (mes completo)', 'Venta Competencia (mes completo)', 'Part. Paraíso (mes completo)'];
+      const rows = F.years.map((y) => {
+        const Y = R.byYear.get(y), P = R.byYear.get(y - 1);
+        const sh = share(Y.p, Y.c, 'ytd'), shP = P ? share(P.p, P.c, 'ytd') : null;
+        return [String(y), Y.p.ytd, P ? varPct(Y.p.ytd, P.p.ytd) : null, Y.c.ytd, P ? varPct(Y.c.ytd, P.c.ytd) : null, sh, sh != null && shP != null ? sh - shP : null, Y.p.full, Y.c.full, share(Y.p, Y.c, 'full')];
+      });
+      return { head, rows, foot: [], types: ['t', '$', '%', '$', '%', 'p', 'pp', '$', '$', 'p'], varCols: [2, 4, 6] };
+    }
     const head = ['Año', 'Venta Paraíso (acum.)', 'Var %', 'Venta Competencia (acum.)', 'Var %', 'Part. Paraíso (acum.)', 'Var pp', `Part. Paraíso ${MESES[C.m - 1]}`];
     const types = ['t', '$', '%', '$', '%', 'p', 'pp', 'p'];
     if (C.hasW) { head.push(`Part. Paraíso sem ${C.w}`); types.push('p'); }
@@ -1038,8 +1057,73 @@
     return { head, rows, foot: [], types, varCols: [2, 4, 6] };
   }
 
+  // ---------------------------------------------------------------- Por año: mes a evaluar
+  // 0 = acumulado al corte; 1..12 = todo el módulo se calcula con ese mes en cada año.
+  function anualLabels(C, mes) {
+    if (!mes) return {
+      mes: 0, corte: 'al corte', short: 'acum.', kicker: `Evaluación por año · al corte de ${C.d ? `${C.d} de ${C.monthLabel.toLowerCase()}` : C.monthLabel.toLowerCase()}`,
+      bestPhrase: 'mejor año al corte', sameCut: 'la venta al mismo corte', tlMain: 'Al corte', full: 'Año completo', fullCur: 'En lo que va del año', nowBadge: 'Año en curso',
+      chart1: `Acumulado al corte por año (${C.d && state.mtd ? `1 Ene–${C.d} ${MESES[C.m - 1]}` : C.hasW ? 'sem 1–' + C.w : 'Ene–' + MESES[C.m - 1]})`, chart1sub: 'Cada año sumado hasta el mismo punto del calendario.',
+      chart2: 'Año completo por año', chart2sub: 'El año en curso llega solo hasta el corte.', groups: 'Venta acumulada al corte por grupo',
+    };
+    const name = MESES_LARGO[mes - 1], low = name.toLowerCase(), fair = mes === C.m, tramo = fair && C.d ? ` (1–${C.d})` : '';
+    return {
+      mes, name, fair, corte: `en ${low}${tramo}`, short: low.slice(0, 3) + (fair && C.d ? ` 1–${C.d}` : ''),
+      kicker: `Evaluación por año · ${name}${fair && C.d ? ` del 1 al ${C.d}, el mismo tramo en todos los años` : ' de cada año'}`,
+      bestPhrase: `mejor ${low}${tramo}`, sameCut: `la venta de ${low}${tramo}`, tlMain: fair && C.d ? `${name} 1–${C.d}` : name, full: 'Mes completo', fullCur: 'En lo que va del mes',
+      nowBadge: mes > C.m ? 'Último año con este mes' : 'Año en curso',
+      chart1: `${name}${tramo} por año`, chart1sub: fair ? 'Cada año sumado del día 1 al mismo día de corte.' : 'Venta del mes en cada año.',
+      chart2: `${name} completo por año`, chart2sub: fair ? 'El año en curso llega solo hasta el corte.' : 'Mes completo en cada año.', groups: `Venta ${low}${tramo} por grupo`,
+    };
+  }
+  function anualData(F, R) {
+    const C = F.C, mes = state.anualMes || 0;
+    if (!mes) return { F: { ...F, lab: anualLabels(C, 0) }, R };
+    let CA, years = F.years, recs, mtd = null;
+    if (mes > C.m) {
+      // El año en curso todavía no llega a ese mes: se comparan los años que sí lo tienen.
+      CA = { ...C, y: C.y - 1, m: mes, d: null, w: null, hasW: false };
+      years = F.years.filter((y) => y < C.y);
+      recs = F.recs.filter((r) => r.m === mes && r.y < C.y);
+    } else {
+      CA = { ...C, hasW: mes === C.m ? C.hasW : false };
+      recs = F.recs.filter((r) => r.m === mes);
+      if (mes === C.m) mtd = F.mtd;
+    }
+    if (!years.length) return { F: { ...F, lab: anualLabels(C, 0) }, R };
+    const lab = anualLabels(C, mes);
+    CA.ytdLabel = () => lab.tlMain;
+    // Acumulado de enero al mes elegido (para el segundo gráfico): el mes en curso usa el acumulado al corte.
+    lab.accLabel = `Enero a ${lab.name.toLowerCase()}${lab.fair && C.d ? ` ${C.d}` : ''} por año`;
+    lab.acc = (y) => (lab.fair ? R.byYear.get(y)?.ytd || 0 : Array.from({ length: mes }, (_, i) => R.byYM.get(y * 100 + i + 1) || 0).reduce((a, b) => a + b, 0));
+    const FA = { ...F, C: CA, years, recs, mtd, from: years[0], lab };
+    return { F: FA, R: compute(FA) };
+  }
+  function renderAnualAll(F0, R0) {
+    const { F, R } = anualData(F0, R0);
+    lastFA = F; lastRA = R;
+    // Selector de mes
+    const sel = $('#anualMes'), C = F0.C;
+    sel.innerHTML = `<option value="0">Acumulado al corte (1 Ene–${C.d ? `${C.d} ${MESES[C.m - 1]}` : MESES[C.m - 1]})</option>`
+      + MESES_LARGO.map((n, i) => `<option value="${i + 1}">${n}${i + 1 === C.m ? ` (al corte, 1–${C.d || ''})` : i + 1 > C.m ? ` (hasta ${C.y - 1})` : ''}</option>`).join('');
+    sel.value = String(F.lab.mes || 0);
+    $('#anualMesNote').textContent = F.lab.mes ? (F.lab.mes > C.m ? `${C.y} todavía no llega a ${F.lab.name.toLowerCase()}: se compara ${C.y - 1} con los años anteriores.` : F.lab.fair ? `Mes en curso: todos los años se cortan en el mismo día (${C.d}).` : '') : '';
+    renderKpis(F, R);
+    renderAnual(F, R);
+    renderYearCharts(F, R);
+    renderTable('tblYears', yearsAOA(F, R));
+    $('#groupsCard').hidden = !F.showShare;
+    $('#ttlGroups').textContent = F.lab.groups;
+    if (F.showShare) { renderTable('tblGroups', groupsAOA(F, R)); renderGroupChart(F, R); }
+    const Cc = F.C;
+    $('#noteYears').textContent = F.lab.mes
+      ? `* Cada año se mide en ${F.lab.name.toLowerCase()}${F.lab.fair && C.d ? ` del 1 al ${C.d}, el mismo tramo en todos los años; "Mes completo" del año en curso llega solo hasta el corte` : ''}.`
+      : `* ${Cc.y} es el año en curso: su "Año completo" llega solo hasta el corte, por eso no se compara con el año anterior. El acumulado de cada año se calcula hasta el mismo punto (${Cc.d && state.mtd ? `1 Ene–${Cc.d} ${MESES[Cc.m - 1]}` : Cc.hasW ? 'semana ' + Cc.w : MESES_LARGO[Cc.m - 1]}) para comparar en igualdad de condiciones.` + (Cc.hasW && F.years.some((y) => !state.weekYears.has(y)) ? ' Los años sin fecha diaria se acumulan hasta el mes de corte completo.' : '');
+  }
+
   // ---------------------------------------------------------------- render
   let lastF = null, lastR = null;
+  let lastFA = null, lastRA = null;
 
   function cell(v, t) {
     if (v == null) return '—';
@@ -1080,13 +1164,7 @@
     lastF = F; lastR = R;
     renderBanner(F);
     renderResumen(F, R);
-    renderKpis(F, R);
-    renderAnual(F, R);
-    renderYearCharts(F, R);
-    renderTable('tblYears', yearsAOA(F, R));
-    $('#groupsCard').hidden = !F.showShare;
-    if (F.showShare) { renderTable('tblGroups', groupsAOA(F, R)); renderGroupChart(F, R); }
-    $('#noteYears').textContent = `* ${F.C.y} es el año en curso: su "Año completo" llega solo hasta el corte, por eso no se compara con el año anterior. El acumulado de cada año se calcula hasta el mismo punto (${F.C.hasW ? 'semana ' + F.C.w : MESES_LARGO[F.C.m - 1]}) para comparar en igualdad de condiciones.` + (F.C.hasW && F.years.some((y) => !state.weekYears.has(y)) ? ' Los años sin fecha diaria se acumulan hasta el mes de corte completo.' : '');
+    renderAnualAll(F, R);
     renderCmp();
   }
 
@@ -1135,6 +1213,22 @@
       return `<span class="${dirCls(d)}">${d > 0 ? '▲' : d < 0 ? '▼' : ''} ${pct(p)} · ${signMoney(d)}</span> vs ${C.y - 1}`;
     };
     const best = F.years.reduce((b, y) => (R.byYear.get(y).ytd > (b ? R.byYear.get(b).ytd : -Infinity) ? y : b), null);
+    if (F.lab?.mes) {
+      const L = F.lab, mc = [kpi(`${L.tlMain} ${C.y}`, money(Y.ytd), vs(Y.ytd, P?.ytd || 0))];
+      if (L.fair && P && P.full) {
+        const falta = P.full - Y.ytd;
+        mc.push(kpi(`${L.name} completo ${C.y - 1}`, money(P.full), falta > 0 ? `Para superarlo faltan <b>${money(falta)}</b>` : `<span class="up">Ya se superó por ${money(-falta)}</span>`));
+      }
+      mc.push(kpi('Tiendas con venta', num(Y.stores.size), P ? `${num(P.stores.size)} en ${C.y - 1}` : ''));
+      if (F.showShare) {
+        const sh = (G, A) => (G.ytd + A.ytd > 0 ? G.ytd / (G.ytd + A.ytd) : null);
+        const s1 = sh(Y.p, Y.c), s0 = P ? sh(P.p, P.c) : null, dpp = s1 != null && s0 != null ? s1 - s0 : null;
+        mc.push(kpi(`Participación Paraíso (${L.short})`, s1 == null ? '—' : fmtPct.format(s1), dpp == null ? '' : `<span class="${dirCls(dpp)}">${dpp > 0 ? '▲' : dpp < 0 ? '▼' : ''} ${(dpp > 0 ? '+' : '') + (dpp * 100).toFixed(1)} pp</span> vs ${C.y - 1}`));
+      }
+      if (best != null) mc.push(kpi(L.bestPhrase.charAt(0).toUpperCase() + L.bestPhrase.slice(1), String(best), money(R.byYear.get(best).ytd)));
+      $('#kpis').innerHTML = mc.join('');
+      return;
+    }
     const cards = [
       kpi(`Acumulado ${C.y} (${C.ytdLabel(C.y)})`, money(Y.ytd), vs(Y.ytd, P?.ytd || 0)),
       kpi(`Mes de corte · ${C.monthLabel} ${C.y}`, money(Y.month), vs(Y.month, P?.month || 0)),
@@ -1165,7 +1259,9 @@
 
   function renderYearCharts(F, R) {
     const { C } = F;
-    $('#ttlYtdChart').textContent = `Acumulado al corte por año (${C.hasW ? 'sem 1–' + C.w : 'Ene–' + MESES[C.m - 1]})`;
+    const L = F.lab || anualLabels(C, 0);
+    $('#ttlYtdChart').textContent = L.chart1; $('#subYtdChart').textContent = L.chart1sub;
+    $('#ttlFullChart').textContent = L.chart2; $('#subFullChart').textContent = L.chart2sub;
     const bar = (field, id, key) => upsertChart(key, id, {
       type: 'bar',
       data: { labels: F.years.map(String), datasets: [{ data: F.years.map((y) => R.byYear.get(y)[field]), backgroundColor: F.years.map(yearColor), borderRadius: 4, borderSkipped: 'bottom', barPercentage: 0.6 }] },
@@ -1179,7 +1275,21 @@
       },
     });
     bar('ytd', 'chartYears', 'y1');
-    bar('full', 'chartYearsFull', 'y2');
+    if (L.mes) {
+      // Segundo gráfico en modo mes: acumulado de enero hasta el mes elegido.
+      $('#ttlFullChart').textContent = L.accLabel;
+      $('#subFullChart').textContent = L.fair ? 'Cada año sumado del 1 de enero al mismo día de corte.' : `Cada año sumado de enero a ${L.name.toLowerCase()} completo.`;
+      const vals = F.years.map((y) => L.acc(y));
+      upsertChart('y2', 'chartYearsFull', {
+        type: 'bar',
+        data: { labels: F.years.map(String), datasets: [{ data: vals, backgroundColor: F.years.map(yearColor), borderRadius: 4, borderSkipped: 'bottom', barPercentage: 0.6 }] },
+        options: {
+          responsive: true, maintainAspectRatio: false, animation: { duration: 250 },
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => { const i = c.dataIndex, v = c.parsed.y; return ` ${money(v)}` + (i ? `  (${pct(varPct(v, vals[i - 1]))} vs ${F.years[i - 1]})` : ''); } } } },
+          scales: { x: { grid: { display: false }, ticks: { color: TICK } }, y: { beginAtZero: true, grid: { color: GRID }, border: { display: false }, ticks: { color: TICK, callback: moneyTick } } },
+        },
+      });
+    } else bar('full', 'chartYearsFull', 'y2');
   }
 
   const COL_PARAISO = '#3D6BFF', COL_COMP = '#B4B9D3';
@@ -2183,16 +2293,17 @@
     const ytd = (y) => R.byYear.get(y)?.ytd || 0;
     const best = ys.reduce((b, y) => (ytd(y) > ytd(b) ? y : b), ys[0]);
     const p = ys.includes(P) ? varPct(ytd(Y), ytd(P)) : null;
-    $('#anualCut').textContent = C.d ? `${C.d} de ${C.monthLabel.toLowerCase()}` : C.monthLabel.toLowerCase();
+    const L = F.lab || anualLabels(C, 0);
+    $('#anualKicker').textContent = L.kicker;
     const delta = p == null ? '' : ` <span class="delta ${p >= 0 ? 'up' : 'down'}">${(p > 0 ? '+' : '') + (p * 100).toFixed(1)}%</span> <span class="vs">frente a ${P}</span>`;
     $('#anualHeadline').innerHTML = best === Y
-      ? `${Y} es el mejor año al corte: <span class="amount">${moneyShort(ytd(Y))}</span>,${delta}`
-      : `${Y} va <span class="amount">${moneyShort(ytd(Y))}</span> al corte,${delta}`;
+      ? `${Y} es el ${L.bestPhrase}: <span class="amount">${moneyShort(ytd(Y))}</span>,${delta}`
+      : `${Y} va <span class="amount">${moneyShort(ytd(Y))}</span> ${L.corte},${delta}`;
     const first = ys[0];
     const pt = first !== Y ? varPct(ytd(Y), ytd(first)) : null;
     $('#anualSub').textContent = [
-      best !== Y ? `El mejor año al corte sigue siendo ${best} (${moneyShort(ytd(best))}).` : null,
-      pt != null ? `Desde ${first}, la venta al mismo corte ${pt >= 0 ? 'creció' : 'cayó'} ${pct(Math.abs(pt)).replace('+', '')} en ${ys.length - 1} ${ys.length - 1 === 1 ? 'año' : 'años'}.` : null,
+      best !== Y ? `El ${L.bestPhrase} sigue siendo ${best} (${moneyShort(ytd(best))}).` : null,
+      pt != null ? `Desde ${first}, ${L.sameCut} ${pt >= 0 ? 'creció' : 'cayó'} ${pct(Math.abs(pt)).replace('+', '')} en ${ys.length - 1} ${ys.length - 1 === 1 ? 'año' : 'años'}.` : null,
     ].filter(Boolean).join(' ');
     const max = Math.max(1, ...ys.map(ytd));
     const showShare = state.hasBrand && !F.tipo && !F.brand;
@@ -2200,12 +2311,12 @@
       const Yo = R.byYear.get(y), Po = R.byYear.get(y - 1);
       const d = Po ? varPct(Yo.ytd, Po.ytd) : null;
       const sh = Yo.p.ytd + Yo.c.ytd > 0 ? Yo.p.ytd / (Yo.p.ytd + Yo.c.ytd) : null;
-      const badge = y === Y ? '<span class="tl-badge now">Año en curso</span>' : y === best ? '<span class="tl-badge best">Mejor año al corte</span>' : '<span class="tl-badge ghost" aria-hidden="true">&nbsp;</span>';
+      const badge = y === Y ? `<span class="tl-badge now">${L.nowBadge}</span>` : y === best ? `<span class="tl-badge best">${L.bestPhrase.charAt(0).toUpperCase() + L.bestPhrase.slice(1)}</span>` : '<span class="tl-badge ghost" aria-hidden="true">&nbsp;</span>';
       return `<li class="tl ${y === Y ? 'now' : ''}" style="--tc:${yearColor(y)}">
         <span class="tl-year">${y}</span>${badge}
-        <div class="tl-row"><span>Al corte</span><b>${moneyShort(Yo.ytd)}</b></div>
+        <div class="tl-row"><span>${L.tlMain}</span><b>${moneyShort(Yo.ytd)}</b></div>
         <div class="tl-row"><span>vs año anterior</span><span class="tl-delta ${dirCls(d)}">${d == null ? '—' : pct(d)}</span></div>
-        <div class="tl-row"><span>${y === Y ? 'En lo que va del año' : 'Año completo'}</span><b>${moneyShort(Yo.full)}</b></div>
+        ${L.mes && !L.fair ? `<div class="tl-row"><span>Ene–${MESES[L.mes - 1]}</span><b>${moneyShort(L.acc(y))}</b></div>` : `<div class="tl-row"><span>${y === Y ? L.fullCur : L.full}</span><b>${moneyShort(Yo.full)}</b></div>`}
         ${showShare && sh != null ? `<div class="tl-row"><span>Part. Paraíso</span><b>${fmtPct.format(sh)}</b></div>` : ''}
         <div class="tl-bar" aria-hidden="true"><i style="width:${(Yo.ytd / max) * 100}%"></i></div>
       </li>`;
@@ -2225,12 +2336,13 @@
     const grp = state.hasBrand ? sy.group : 'all';
     const coords = coordOfStore();
     // Mes elegido: el mes de corte se compara hasta el día de corte; un mes posterior al corte compara los dos últimos años que lo tienen.
-    const mes = sy.per === 'mes' ? (sy.month || C.m) : null;
+    const modMes = !!F.lab?.mes; // el módulo ya está en un mes: la tabla usa ese mes
+    const mes = !modMes && sy.per === 'mes' ? (sy.month || C.m) : null;
     const Y = mes && mes > C.m ? C.y - 1 : C.y, P = Y - 1;
     const gi = grp === 'p' ? 1 : grp === 'c' ? 2 : 0;
     const val = (o, y) => {
       if (mes && mes !== C.m) return o.ym?.[y * 100 + mes]?.[gi] || 0;
-      const per = mes ? 'month' : sy.per;
+      const per = modMes ? 'ytd' : mes ? 'month' : sy.per;
       return (grp === 'p' ? o.yp?.[y] : grp === 'c' ? o.yc?.[y] : o.y[y])?.[per] || 0;
     };
     let rows = [...R.byStore.values()].map((o) => {
@@ -2252,7 +2364,7 @@
     const key = (r) => (s2.k === 'tienda' ? r.tienda : s2.k === 'cadena' ? r.cadena : s2.k === 'coord' ? r.coord : s2.k === 'p' ? (r.p ?? -Infinity) : s2.k === 'd' ? r.d : r.vals[ys.indexOf(+s2.k.slice(1))] || 0);
     rows = [...rows].sort((x, y) => { const a = key(x), b = key(y); return (typeof a === 'string' ? a.localeCompare(b, 'es') : a - b) * s2.dir; });
     const tot = ys.map((_, i) => rows.reduce((s3, r) => s3 + r.vals[i], 0));
-    return { Y, P, ys, rows, all, chains, coordList, tot, sort: s2, grp, mes };
+    return { Y, P, ys, rows, all, chains, coordList, tot, sort: s2, grp, mes, modMes };
   }
 
   function renderStoreYears(F, R) {
@@ -2260,9 +2372,10 @@
     const M = storeYearsModel(F, R), C = F.C;
     $('#syGroup').hidden = !state.hasBrand;
     const mesTxt = M.mes ? (M.mes === C.m ? `${MESES_LARGO[M.mes - 1].toLowerCase()} (${C.d ? `1–${C.d}, ` : ''}al corte en todos los años)` : `${MESES_LARGO[M.mes - 1].toLowerCase()}${M.mes > C.m ? ` (${C.y} todavía no llega a este mes)` : ''}`) : '';
-    const perTxt = M.mes ? `mes de ${mesTxt}` : { ytd: `acumulado al corte (${C.ytdLabel(C.y)})`, month: `mes de corte (${C.d ? `1–${C.d} ` : ''}${C.monthLabel.toLowerCase()})`, full: 'año completo (el año en curso llega hasta el corte)' }[sy.per];
+    const perTxt = M.modMes ? F.lab.corte : M.mes ? `mes de ${mesTxt}` : { ytd: `acumulado al corte (${C.ytdLabel(C.y)})`, month: `mes de corte (${C.d ? `1–${C.d} ` : ''}${C.monthLabel.toLowerCase()})`, full: 'año completo (el año en curso llega hasta el corte)' }[sy.per];
     const ms = $('#syMonth');
-    ms.hidden = sy.per !== 'mes';
+    $('#syPer').hidden = M.modMes;
+    ms.hidden = M.modMes || sy.per !== 'mes';
     if (!ms.options.length) ms.innerHTML = MESES_LARGO.map((n, i) => `<option value="${i + 1}">${n}</option>`).join('');
     ms.value = String(M.mes || C.m);
     const grpTxt = M.grp === 'p' ? 'Venta Paraíso' : M.grp === 'c' ? 'Venta Competencia' : 'Venta';
@@ -2289,7 +2402,7 @@
   }
 
   function storeYearsAOA() {
-    const M = storeYearsModel(lastF, lastR);
+    const M = storeYearsModel(lastFA, lastRA);
     const hasP = M.ys.includes(M.P);
     return {
       head: ['Tienda', 'Cadena', 'Coordinador', ...M.ys.map(String), ...(hasP ? [`Var % ${M.Y} vs ${M.P}`, 'Var S/'] : [])],
@@ -2300,7 +2413,7 @@
   }
 
   function initStoreYears() {
-    const rerender = () => renderStoreYears(lastF, lastR);
+    const rerender = () => renderStoreYears(lastFA, lastRA);
     $('#syGroup').addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (!b) return; sy.group = b.dataset.g; $$('#syGroup [data-g]').forEach((x) => x.classList.toggle('on', x === b)); rerender(); });
     $('#syPer').addEventListener('click', (e) => { const b = e.target.closest('[data-p]'); if (!b) return; sy.per = b.dataset.p; $$('#syPer [data-p]').forEach((x) => x.classList.toggle('on', x === b)); rerender(); });
     $('#syMonth').addEventListener('change', (e) => { sy.month = +e.target.value; rerender(); });
@@ -2310,7 +2423,7 @@
     $('#sySearch').addEventListener('input', (e) => { sy.q = e.target.value; rerender(); });
     $('#tblStoreYears').addEventListener('click', (e) => {
       const h = e.target.closest('[data-sy-sort]'); if (!h) return;
-      const k = h.dataset.sySort, cur = sy.sort || { k: 'y' + lastF.C.y, dir: -1 };
+      const k = h.dataset.sySort, cur = sy.sort || { k: 'y' + lastFA.C.y, dir: -1 };
       sy.sort = { k, dir: cur.k === k ? -cur.dir : ['tienda', 'cadena', 'coord'].includes(k) ? 1 : -1 };
       rerender();
     });
@@ -3082,8 +3195,9 @@
     const F = lastF, R = lastR, v = state.view;
     if (v === 'resumen') return resumenAOAs(F, R);
     if (v === 'anual') {
-      const out = [{ name: 'Por año', title: 'Evaluación por año', T: yearsAOA(F, R) }];
-      if (F.showShare) out.push({ name: 'Paraíso vs Competencia', title: 'Paraíso vs Competencia por año', T: groupsAOA(F, R) });
+      const FA = lastFA || F, RA = lastRA || R, ttl = FA.lab?.mes ? ` · ${FA.lab.tlMain}` : '';
+      const out = [{ name: 'Por año', title: 'Evaluación por año' + ttl, T: yearsAOA(FA, RA) }];
+      if (FA.showShare) out.push({ name: 'Paraíso vs Competencia', title: 'Paraíso vs Competencia por año' + ttl, T: groupsAOA(FA, RA) });
       out.push({ name: 'Por tienda', title: $('#ttlStoreYears').textContent, T: storeYearsAOA() });
       return out;
     }
@@ -3410,6 +3524,8 @@
     initMail();
     initApk();
     initStoreYears();
+    state.anualMes = +(store.get('anualMes', 0) || 0);
+    $('#anualMes').addEventListener('change', (e) => { state.anualMes = +e.target.value; store.set('anualMes', state.anualMes); if (lastF) renderAnualAll(lastF, lastR); });
   }
 
   // Exponer funciones de parseo para pruebas automáticas.
