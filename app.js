@@ -1273,13 +1273,20 @@
         id: 'yearLabels',
         afterDatasetsDraw(c) {
           const x = c.ctx; x.save(); x.textAlign = 'center';
-          // Monto dentro de la parte alta de cada barra (o encima si la barra es baja).
+          // Monto completo dentro de la barra, abajo (la línea de variación cruza las barras por el medio).
           c.getDatasetMeta(0).data.forEach((bar, i) => {
             const v = vals[i]; if (!v) return;
-            const t = moneyShort(v), h = bar.base - bar.y;
+            const t = money(v), h = bar.base - bar.y;
+            // Tamaño de letra que entra en el espacio de cada columna (entre 9 y 12 px).
+            const slot = c.chartArea.width / vals.length;
             x.font = '700 12px "Plus Jakarta Sans", sans-serif';
-            if (h > 26) { x.fillStyle = '#fff'; x.textBaseline = 'top'; x.fillText(t, bar.x, bar.y + 7); }
-            else { x.fillStyle = '#1B1F4B'; x.textBaseline = 'bottom'; x.fillText(t, bar.x, bar.y - 4); }
+            const fs = Math.max(9, Math.min(12, 12 * (slot - 14) / x.measureText(t).width));
+            x.font = `700 ${fs.toFixed(1)}px "Plus Jakarta Sans", sans-serif`; x.textBaseline = 'middle';
+            const w = x.measureText(t).width, ph = Math.round(fs + 9);
+            const cy = h > ph + 10 ? bar.base - ph / 2 - 8 : bar.y - ph / 2 - 4;
+            x.fillStyle = 'rgba(255,255,255,.95)';
+            if (x.roundRect) { x.beginPath(); x.roundRect(bar.x - w / 2 - 6, cy - ph / 2, w + 12, ph, 10); x.fill(); } else x.fillRect(bar.x - w / 2 - 6, cy - ph / 2, w + 12, ph);
+            x.fillStyle = '#1B1F4B'; x.fillText(t, bar.x, cy);
           });
           // Variación sobre cada punto de la línea.
           c.getDatasetMeta(1).data.forEach((pt, i) => {
@@ -1298,8 +1305,8 @@
         data: {
           labels: F.years.map(String),
           datasets: [
-            { type: 'bar', label: 'Venta', data: vals, backgroundColor: F.years.map(yearColor), borderRadius: 4, borderSkipped: 'bottom', barPercentage: 0.6, yAxisID: 'y', order: 2 },
-            { type: 'line', label: 'Variación', data: vars, yAxisID: 'yv', borderColor: '#1B1F4B', borderWidth: 2, tension: 0.25, spanGaps: false, order: 1,
+            { type: 'bar', label: 'Venta', data: vals, backgroundColor: F.years.map(yearColor), borderRadius: 6, borderSkipped: 'bottom', barPercentage: 0.94, categoryPercentage: 0.9, yAxisID: 'y', order: 2 },
+            { type: 'line', label: 'Variación', data: vars, yAxisID: 'yv', borderColor: '#1B1F4B', borderWidth: 2.5, tension: 0.25, spanGaps: false, order: 1,
               pointRadius: 5, pointHoverRadius: 6, pointBackgroundColor: vars.map((v) => (v == null ? 'transparent' : v >= 0 ? '#0E8F6B' : '#D42E43')), pointBorderColor: '#fff', pointBorderWidth: 2 },
           ],
         },
@@ -1312,9 +1319,9 @@
           },
           scales: {
             x: { grid: { display: false }, ticks: { color: TICK } },
-            // Las barras ocupan la parte baja; arriba queda espacio para la línea de variación.
-            y: { beginAtZero: true, suggestedMax: maxBar * 1.5, grid: { color: GRID }, border: { display: false }, ticks: { color: TICK, callback: moneyTick, maxTicksLimit: 6 } },
-            yv: { display: false, min: vMin - span * 2.6, max: vMax + span * 0.55 },
+            // Las barras usan casi toda la altura y la línea de variación las cruza por el medio.
+            y: { beginAtZero: true, suggestedMax: maxBar * 1.08, grid: { color: GRID }, border: { display: false }, ticks: { color: TICK, callback: moneyTick, maxTicksLimit: 6 } },
+            yv: { display: false, min: vMin - span * 0.85, max: vMax + span * 0.4 },
           },
         },
         plugins: [labels],
