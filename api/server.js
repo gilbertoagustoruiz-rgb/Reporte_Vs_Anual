@@ -186,6 +186,10 @@ async function coordMap(client = pool) {
   const r = await client.query(`SELECT original, nuevo FROM ${SCHEMA}.reemplazos WHERE tipo = 'coordinador'`);
   return new Map(r.rows.map((x) => [x.original, x.nuevo]));
 }
+async function chainMap(client = pool) {
+  const r = await client.query(`SELECT original, nuevo FROM ${SCHEMA}.reemplazos WHERE tipo = 'cadena'`);
+  return new Map(r.rows.map((x) => [x.original, x.nuevo]));
+}
 
 // ---------------------------------------------------------------- contraseñas y sesiones
 function hashPassword(pw) {
@@ -397,27 +401,50 @@ app.get('/api/coordinadores', wrap(auth), wrap(async (req, res) => {
   const cond2 = scope == null ? 'true' : scopeSql(scope, ps2, true);
   const t = await pool.query(`SELECT cadena, tienda, (array_agg(coordinador ORDER BY mes DESC, dia DESC))[1] AS coordinador FROM ${SCHEMA}.ventas_tienda_dia
     WHERE coordinador <> '' AND anio = (SELECT max(anio) FROM ${SCHEMA}.ventas_tienda_dia) AND ${cond2} GROUP BY cadena, tienda`, ps2);
-  res.json({ coordinadores: r.rows, reemplazos: rep.rows, tiendas: t.rows });
+  let cadenas = [], repCad = [];
+  if (scope == null) {
+    cadenas = (await pool.query(`SELECT cadena, count(DISTINCT tienda)::int AS tiendas, round(sum(venta))::float8 AS venta FROM ${SCHEMA}.ventas GROUP BY cadena ORDER BY cadena`)).rows;
+    repCad = (await pool.query(`SELECT original, nuevo FROM ${SCHEMA}.reemplazos WHERE tipo = 'cadena' ORDER BY original`)).rows;
+  }
+  res.json({ coordinadores: r.rows, reemplazos: rep.rows, tiendas: t.rows, cadenas, reemplazosCadena: repCad });
 }));
 
-// Reemplazar el nombre de un coordinador: se aplica a lo ya guardado y a las próximas cargas.
+// Reemplazar el nombre de un coordinador o de una cadena: se aplica a lo ya guardado y a las próximas cargas.
+const REPL_TIPOS = ['coordinador', 'cadena'];
 app.post('/api/reemplazos', wrap(auth), can('gestionar_coord'), wrap(async (req, res) => {
+  const tipo = REPL_TIPOS.includes(req.body?.tipo) ? req.body.tipo : 'coordinador';
   const original = clean(req.body?.original, 120), nuevo = clean(req.body?.nuevo, 120);
   if (!original || !nuevo) return res.status(400).json({ error: 'Escribe el nombre actual y el nuevo.' });
   if (original === nuevo) return res.status(400).json({ error: 'El nombre nuevo es igual al actual.' });
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query(`INSERT INTO ${SCHEMA}.reemplazos (tipo, original, nuevo) VALUES ('coordinador', $1, $2) ON CONFLICT (tipo, original) DO UPDATE SET nuevo = EXCLUDED.nuevo`, [original, nuevo]);
+    await client.query(`INSERT INTO ${SCHEMA}.reemplazos (tipo, original, nuevo) VALUES ($1, $2, $3) ON CONFLICT (tipo, original) DO UPDATE SET nuevo = EXCLUDED.nuevo`, [tipo, original, nuevo]);
     // Si algún reemplazo apuntaba al nombre original, ahora apunta al nuevo (evita cadenas A→B→C).
-    await client.query(`UPDATE ${SCHEMA}.reemplazos SET nuevo = $2 WHERE tipo = 'coordinador' AND nuevo = $1`, [original, nuevo]);
-    const u = await client.query(`UPDATE ${SCHEMA}.ventas_tienda_dia SET coordinador = $2 WHERE coordinador = $1`, [original, nuevo]);
+    await client.query(`UPDATE ${SCHEMA}.reemplazos SET nuevo = $3 WHERE tipo = $1 AND nuevo = $2`, [tipo, original, nuevo]);
+    let filas = 0;
+    if (tipo === 'coordinador') {
+      filas += (await client.query(`UPDATE ${SCHEMA}.ventas_tienda_dia SET coordinador = $2 WHERE coordinador = $1`, [original, nuevo])).rowCount;
+      filas += (await client.query(`UPDATE ${SCHEMA}.apk_ventas SET coordinador = $2 WHERE coordinador = $1`, [original, nuevo])).rowCount;
+      await client.query(`INSERT INTO ${SCHEMA}.usuario_accesos (dni, tipo, valor) SELECT dni, tipo, $2 FROM ${SCHEMA}.usuario_accesos WHERE tipo = 'coordinador' AND valor = $1 ON CONFLICT DO NOTHING`, [original, nuevo]);
+      await client.query(`DELETE FROM ${SCHEMA}.usuario_accesos WHERE tipo = 'coordinador' AND valor = $1`, [original]);
+    } else {
+      for (const t of ['ventas', 'ventas_dia', 'ventas_tienda_dia', 'apk_ventas']) {
+        filas += (await client.query(`UPDATE ${SCHEMA}.${t} SET cadena = $2 WHERE cadena = $1`, [original, nuevo])).rowCount;
+      }
+      // Accesos de usuarios: cadena completa y tiendas puntuales ("CADENA|TIENDA") pasan al nombre nuevo.
+      await client.query(`INSERT INTO ${SCHEMA}.usuario_accesos (dni, tipo, valor) SELECT dni, tipo, $2 FROM ${SCHEMA}.usuario_accesos WHERE tipo = 'cadena' AND valor = $1 ON CONFLICT DO NOTHING`, [original, nuevo]);
+      await client.query(`DELETE FROM ${SCHEMA}.usuario_accesos WHERE tipo = 'cadena' AND valor = $1`, [original]);
+      await client.query(`INSERT INTO ${SCHEMA}.usuario_accesos (dni, tipo, valor) SELECT dni, tipo, $2 || substr(valor, length($1) + 1) FROM ${SCHEMA}.usuario_accesos WHERE tipo = 'tienda' AND left(valor, length($1) + 1) = $1 || '|' ON CONFLICT DO NOTHING`, [original, nuevo]);
+      await client.query(`DELETE FROM ${SCHEMA}.usuario_accesos WHERE tipo = 'tienda' AND left(valor, length($1) + 1) = $1 || '|'`, [original]);
+    }
     await client.query('COMMIT');
-    res.json({ ok: true, filas: u.rowCount });
+    res.json({ ok: true, filas });
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
 }));
 app.delete('/api/reemplazos/:original', wrap(auth), can('gestionar_coord'), wrap(async (req, res) => {
-  await pool.query(`DELETE FROM ${SCHEMA}.reemplazos WHERE tipo = 'coordinador' AND original = $1`, [clean(req.params.original, 120)]);
+  const tipo = REPL_TIPOS.includes(req.query.tipo) ? req.query.tipo : 'coordinador';
+  await pool.query(`DELETE FROM ${SCHEMA}.reemplazos WHERE tipo = $1 AND original = $2`, [tipo, clean(req.params.original, 120)]);
   res.json({ ok: true });
 }));
 
@@ -437,19 +464,21 @@ app.post('/api/cargas', wrap(auth), can('subir', 'Tu perfil no puede subir datos
   if (!Array.isArray(rows) || !rows.length) return res.status(400).json({ error: 'No llegaron datos para guardar.' });
   if (!Array.isArray(anios) || !anios.length) return res.status(400).json({ error: 'No llegaron los años de la carga.' });
   const yearSet = new Set(anios.map((a) => +a.anio));
+  const chmap = await chainMap();
+  const cad_ = (x) => { const c = clean(x); return chmap.get(c) || c; };
   const cleanRows = [];
   for (const r of rows) {
     if (!Array.isArray(r) || r.length < 8) return res.status(400).json({ error: 'Formato de datos no válido.' });
     const [cad, tie, mar, y, m, w, v, u, cob] = r;
     if (!yearSet.has(+y) || !(m >= 1 && m <= 12) || !(w >= 0 && w <= 54) || !isFinite(v)) return res.status(400).json({ error: `Fila no válida: ${JSON.stringify(r).slice(0, 120)}` });
-    cleanRows.push([clean(cad), clean(tie), clean(mar, 120), +y, +m, +w, Math.round(v * 100) / 100, Math.round((+u || 0) * 100) / 100, cob === 1 || cob === 0 ? cob : null]);
+    cleanRows.push([cad_(cad), clean(tie), clean(mar, 120), +y, +m, +w, Math.round(v * 100) / 100, Math.round((+u || 0) * 100) / 100, cob === 1 || cob === 0 ? cob : null]);
   }
   const cleanDias = [];
   for (const r of Array.isArray(dias) ? dias : []) {
     if (!Array.isArray(r) || r.length < 9) return res.status(400).json({ error: 'Formato de datos diarios no válido.' });
     const [cad, mar, cob, y, m, w, d, v, u] = r;
     if (!yearSet.has(+y) || !(m >= 1 && m <= 12) || !(w >= 0 && w <= 54) || !(d >= 0 && d <= 31) || !isFinite(v)) return res.status(400).json({ error: `Fila diaria no válida: ${JSON.stringify(r).slice(0, 120)}` });
-    cleanDias.push([clean(cad), clean(mar, 120), cob === 1 || cob === 0 ? cob : null, +y, +m, +w, +d, Math.round(v * 100) / 100, Math.round((+u || 0) * 100) / 100]);
+    cleanDias.push([cad_(cad), clean(mar, 120), cob === 1 || cob === 0 ? cob : null, +y, +m, +w, +d, Math.round(v * 100) / 100, Math.round((+u || 0) * 100) / 100]);
   }
   const cmap = await coordMap();
   const cleanTD = [];
@@ -458,7 +487,7 @@ app.post('/api/cargas', wrap(auth), can('subir', 'Tu perfil no puede subir datos
     const [cad, tie, coord, mar, cob, y, m, w, d, v, u] = r;
     if (!yearSet.has(+y) || !(m >= 1 && m <= 12) || !(w >= 0 && w <= 54) || !(d >= 0 && d <= 31) || !isFinite(v)) return res.status(400).json({ error: `Fila por tienda no válida: ${JSON.stringify(r).slice(0, 120)}` });
     const c = clean(coord, 120);
-    cleanTD.push([clean(cad), clean(tie), cmap.get(c) || c, clean(mar, 120), cob === 1 || cob === 0 ? cob : null, +y, +m, +w, +d, Math.round(v * 100) / 100, Math.round((+u || 0) * 100) / 100]);
+    cleanTD.push([cad_(cad), clean(tie), cmap.get(c) || c, clean(mar, 120), cob === 1 || cob === 0 ? cob : null, +y, +m, +w, +d, Math.round(v * 100) / 100, Math.round((+u || 0) * 100) / 100]);
   }
   const total = cleanRows.reduce((t, r) => t + r[6], 0);
   const years = [...yearSet].sort();
@@ -596,7 +625,7 @@ app.post('/api/apk', wrap(auth), can('subir'), wrap(async (req, res) => {
   const rows = Array.isArray(b.rows) ? b.rows : [];
   if (!rows.length) return res.status(400).json({ error: 'El archivo no trae filas con venta.' });
   if (rows.length > 400000) return res.status(400).json({ error: 'El archivo es demasiado grande (máximo 400 mil filas agrupadas).' });
-  const cmap = await coordMap();
+  const cmap = await coordMap(), chmap = await chainMap();
   const out = [];
   for (const r of rows) {
     const [f, coord, cad, tie, mar, v, u] = Array.isArray(r) ? r : [];
@@ -607,7 +636,7 @@ app.post('/api/apk', wrap(auth), can('subir'), wrap(async (req, res) => {
     if (dt.getUTCMonth() !== mo - 1 || y < 2015 || y > 2100) continue;
     const doy = Math.round((dt - Date.UTC(y, 0, 1)) / 864e5) + 1, wd = (new Date(Date.UTC(y, 0, 1)).getUTCDay() + 6) % 7;
     const w = Math.floor((doy - 1 + wd) / 7) + 1;
-    const cadena = clean(cad), tienda = clean(tie);
+    const cadena = chmap.get(clean(cad)) || clean(cad), tienda = clean(tie);
     if (!cadena || !tienda || !Number.isFinite(+v)) continue;
     const c = clean(coord, 120);
     out.push([f, y, mo, w, d, cmap.get(c) || c, cadena, tienda, clean(mar, 120), Math.round(+v * 100) / 100, Math.round((+u || 0) * 100) / 100]);

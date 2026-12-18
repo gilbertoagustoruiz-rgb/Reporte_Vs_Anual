@@ -567,6 +567,14 @@
       coordData.reemplazos.map((r) => `<tr><td>${esc(r.original)}</td><td><b>${esc(r.nuevo)}</b></td>${logged ? `<td><button class="btn btn-danger" data-del-repl="${esc(r.original)}">Quitar</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="3" class="muted">Sin reemplazos.</td></tr>'}</tbody>`;
     $('#formRepl').hidden = !logged;
     $('#coordList').innerHTML = coordData.coordinadores.map((c) => `<option value="${esc(c.coordinador)}">`).join('');
+    // Cadenas
+    const cads = coordData.cadenas || [], repC = coordData.reemplazosCadena || [];
+    $('#chainBox').hidden = !perm('gestionar_coord') || (!cads.length && !repC.length);
+    $('#tblChains').innerHTML = `<thead><tr><th>Cadena</th><th class="num">Tiendas</th><th class="num">Venta</th></tr></thead><tbody>${
+      cads.map((c) => `<tr><td>${esc(c.cadena)}</td><td class="num">${num(c.tiendas)}</td><td class="num">${money(c.venta)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">Sin cadenas.</td></tr>'}</tbody>`;
+    $('#tblReplChain').innerHTML = `<thead><tr><th>Nombre en el archivo</th><th>Se muestra como</th><th></th></tr></thead><tbody>${
+      repC.map((r) => `<tr><td>${esc(r.original)}</td><td><b>${esc(r.nuevo)}</b></td><td><button class="btn btn-danger" data-del-repl-chain="${esc(r.original)}">Quitar</button></td></tr>`).join('') || '<tr><td colspan="3" class="muted">Sin reemplazos.</td></tr>'}</tbody>`;
+    $('#chainList').innerHTML = cads.map((c) => `<option value="${esc(c.cadena)}">`).join('');
   }
   async function loadServer() {
     if (!session.token) return;
@@ -3466,6 +3474,24 @@
         toast(`Reemplazo guardado (${num(r.filas)} registros actualizados).`); e.target.reset(); cmp.cache = null;
         coordData = await api('/api/coordinadores'); renderCoord(); renderCmp();
       } catch (x) { toast(x.message); }
+    });
+    $('#formReplChain').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const o = String(fd.get('original')).trim().toUpperCase(), n = String(fd.get('nuevo')).trim().toUpperCase();
+      const existe = (coordData?.cadenas || []).some((c) => c.cadena === n);
+      if (!confirm(`¿Cambiar la cadena "${o}" por "${n}"?${existe ? `\n\n"${n}" ya existe: las dos cadenas quedarán unidas.` : ''}\n\nSe cambia en ventas, detalle diario, APK y accesos de usuarios, y en las próximas cargas.`)) return;
+      try {
+        const r = await api('/api/reemplazos', { method: 'POST', body: { tipo: 'cadena', original: o, nuevo: n } });
+        toast(`Cadena renombrada (${num(r.filas)} registros actualizados).`); e.target.reset();
+        await loadServer();
+      } catch (x) { toast(x.message); }
+    });
+    $('#tblReplChain').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-del-repl-chain]'); if (!b) return;
+      if (!confirm(`¿Quitar el reemplazo de "${b.dataset.delReplChain}"? Lo ya guardado conserva el nombre nuevo; el reemplazo deja de aplicarse en las próximas cargas.`)) return;
+      try { await api('/api/reemplazos/' + encodeURIComponent(b.dataset.delReplChain) + '?tipo=cadena', { method: 'DELETE' }); coordData = await api('/api/coordinadores'); renderCoord(); }
+      catch (x) { toast(x.message); }
     });
     $('#tblRepl').addEventListener('click', async (e) => {
       const b = e.target.closest('[data-del-repl]'); if (!b) return;

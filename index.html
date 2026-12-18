@@ -82,6 +82,21 @@
             </div>
           </div>
         </details>
+        <details class="history" id="chainBox" open hidden><summary>Cadenas</summary>
+          <p class="muted small">Cadenas guardadas en la base. Un reemplazo cambia el nombre en lo ya guardado (ventas, detalle diario, APK y accesos de usuarios) y en las próximas cargas. Si el nombre nuevo ya existe, las dos cadenas quedan unidas.</p>
+          <div class="grid-2 coord-grid">
+            <div class="table-wrap"><table id="tblChains" class="tbl"></table></div>
+            <div>
+              <div class="table-wrap"><table id="tblReplChain" class="tbl"></table></div>
+              <form id="formReplChain" class="repl-form">
+                <label>Nombre actual<input name="original" list="chainList" required placeholder="Ej. SAGA FALABELLA"></label>
+                <label>Nuevo nombre<input name="nuevo" list="chainList" required placeholder="Ej. FALABELLA"></label>
+                <button class="btn btn-primary" type="submit">Reemplazar</button>
+                <datalist id="chainList"></datalist>
+              </form>
+            </div>
+          </div>
+        </details>
         <details class="history"><summary>Últimas cargas</summary><div class="table-wrap"><table id="tblCargas" class="tbl"></table></div></details>
       </div>
 
