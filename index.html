@@ -478,6 +478,12 @@
               <button type="button" data-p="mes">Elegir mes</button>
             </div>
             <select id="syMonth" aria-label="Mes a evaluar" hidden></select>
+            <select id="syAvg" aria-label="Mostrar">
+              <option value="">Mostrar: venta total</option>
+              <option value="m">Mostrar: promedio por mes</option>
+              <option value="w">Mostrar: promedio por semana</option>
+              <option value="d">Mostrar: promedio por día</option>
+            </select>
           </div>
           <div class="sy-tools">
             <select id="syChain" aria-label="Cadena"></select>
@@ -504,6 +510,21 @@
           <div class="panel-head"><h3>Evaluación por año</h3><button class="btn" data-copy="years">Copiar tabla</button></div>
           <div class="table-wrap"><table id="tblYears" class="tbl cmp"></table></div>
           <p class="note" id="noteYears"></p>
+        </article>
+        <article class="panel">
+          <div class="panel-head"><h3 id="ttlAvg">Venta promedio</h3><button class="btn" data-copy="avg">Copiar tabla</button></div>
+          <div class="sy-tools">
+            <div class="seg" id="avgGroup" role="tablist" aria-label="Grupo">
+              <button type="button" class="on" data-g="p">Venta Paraíso</button>
+              <button type="button" data-g="c">Venta Competencia</button>
+            </div>
+            <div class="seg" id="avgPer" role="tablist" aria-label="Período">
+              <button type="button" class="on" data-p="full">Año completo</button>
+              <button type="button" data-p="ytd">Acumulado al corte</button>
+            </div>
+          </div>
+          <div class="table-wrap"><table id="tblAvg" class="tbl cmp"></table></div>
+          <p class="note" id="noteAvg"></p>
         </article>
       </section>
     </section>

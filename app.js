@@ -1010,6 +1010,54 @@
 
   // ---------------------------------------------------------------- tablas (datos reutilizados para copiar y exportar)
   // types: t texto · $ soles · % variación con signo · p porcentaje · n número
+  // ---- Promedios: días calendario que mide cada año en el período elegido.
+  const DIM = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const DIY = (y) => (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 366 : 365);
+  const DOY = (y, m, d) => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 864e5) + 1;
+  // per: 'ytd' | 'month' | 'full'; mes: mes concreto (o el mes del módulo); en un mes, 'ytd' es el mismo tramo y 'full' el mes completo.
+  function periodDays(C, y, per, mes) {
+    const M = state.mtd, byDate = !!(M && C.d && M.m === C.m && M.d === C.d && M.years.has(y));
+    if (mes) {
+      if (mes !== C.m) return DIM(y, mes);
+      return per === 'full' && y !== C.y ? DIM(y, mes) : (C.d || DIM(y, mes));
+    }
+    if (per === 'full' && y !== C.y) return DIY(y);
+    if (byDate) return per === 'month' ? C.d : DOY(y, C.m, C.d);
+    if (C.hasW && state.weekYears.has(y)) return per === 'month' ? Math.max(1, C.w * 7 - (DOY(y, C.m, 1) - 1)) : Math.min(DIY(y), C.w * 7);
+    return per === 'month' ? DIM(y, C.m) : DOY(y, C.m, DIM(y, C.m));
+  }
+  // Divisor para pasar una venta a promedio por mes ('m'), semana ('w') o día ('d').
+  const avgDiv = (days, unit, y) => (unit === 'd' ? days : unit === 'w' ? days / 7 : days / (DIY(y) / 12));
+
+  const avgSt = { per: 'full', group: 'p' };
+  function avgAOA(F, R) {
+    const C = F.C, mes = F.lab?.mes || 0;
+    const gk = state.hasBrand ? avgSt.group : 'all';
+    const per = avgSt.per;
+    const pick = (o, y) => ((gk === 'p' ? o.yp?.[y] : gk === 'c' ? o.yc?.[y] : o.y?.[y])?.[per] || 0);
+    const head = ['Año', 'Período', 'Días', 'Venta'];
+    const types = ['t', 't', 'n', '$'];
+    if (!mes) { head.push('Promedio por mes', 'Var %'); types.push('$', '%'); }
+    head.push('Promedio por semana', 'Promedio por día', 'Var %', 'Tiendas con venta', 'Promedio por tienda al día');
+    types.push('$', '$', '%', 'n', '$');
+    let prev = null;
+    const rows = F.years.map((y) => {
+      const Y = R.byYear.get(y);
+      const v = (gk === 'p' ? Y.p : gk === 'c' ? Y.c : Y)[per] || 0;
+      const days = periodDays(C, y, per, mes);
+      const pm = v / avgDiv(days, 'm', y), pw = v / avgDiv(days, 'w', y), pd = v / days;
+      let n = 0; for (const o of R.byStore.values()) if (pick(o, y) > 0) n++;
+      const perTxt = mes ? (per === 'full' ? (y === C.y && F.lab.fair ? `${F.lab.name} 1–${C.d}` : `${F.lab.name} completo`) : F.lab.tlMain)
+        : per === 'full' ? (y === C.y ? `${C.ytdLabel(y)} (en curso)` : 'Año completo') : C.ytdLabel(y);
+      const row = [String(y) + (y === C.y && (!mes || F.lab.fair) ? ' *' : ''), perTxt, days, v];
+      if (!mes) row.push(pm, prev?.pm ? varPct(pm, prev.pm) : null);
+      row.push(pw, pd, prev?.pd ? varPct(pd, prev.pd) : null, n, n ? pd / n : null);
+      prev = { pm, pd };
+      return row;
+    });
+    return { head, rows, foot: [], types, varCols: mes ? [6] : [5, 8] };
+  }
+
   function yearsAOA(F, R) {
     const { C } = F;
     if (F.lab?.mes) {
@@ -1126,6 +1174,7 @@
     renderYearCharts(F, R);
     renderGrowth(F0, R0, F, R);
     renderTable('tblYears', yearsAOA(F, R));
+    renderAvg(F, R);
     $('#groupsCard').hidden = !F.showShare;
     $('#ttlGroups').textContent = F.lab.groups;
     if (F.showShare) { renderTable('tblGroups', groupsAOA(F, R)); renderGroupChart(F, R); }
@@ -1133,6 +1182,24 @@
     $('#noteYears').textContent = F.lab.mes
       ? `* Cada año se mide en ${F.lab.name.toLowerCase()}${F.lab.fair && C.d ? ` del 1 al ${C.d}, el mismo tramo en todos los años; "Mes completo" del año en curso llega solo hasta el corte` : ''}.`
       : `* ${Cc.y} es el año en curso: su "Año completo" llega solo hasta el corte, por eso no se compara con el año anterior. El acumulado de cada año se calcula hasta el mismo punto (${Cc.d && state.mtd ? `1 Ene–${Cc.d} ${MESES[Cc.m - 1]}` : Cc.hasW ? 'semana ' + Cc.w : MESES_LARGO[Cc.m - 1]}) para comparar en igualdad de condiciones.` + (Cc.hasW && F.years.some((y) => !state.weekYears.has(y)) ? ' Los años sin fecha diaria se acumulan hasta el mes de corte completo.' : '');
+  }
+
+
+  function renderAvg(F, R) {
+    if (!F || !R) return;
+    const mes = F.lab?.mes || 0, C = F.C;
+    $('#avgGroup').hidden = !state.hasBrand;
+    $('#avgPer [data-p="full"]').textContent = mes ? 'Mes completo' : 'Año completo';
+    $('#avgPer [data-p="ytd"]').textContent = mes ? (F.lab.fair && C.d ? `Mismo tramo (1–${C.d})` : 'Mismo tramo') : 'Acumulado al corte';
+    const g = !state.hasBrand ? 'Venta' : avgSt.group === 'p' ? 'Venta Paraíso' : 'Venta Competencia';
+    $('#ttlAvg').textContent = `${g} promedio por ${mes ? 'semana y día' : 'mes, semana y día'} · ${mes ? F.lab.name : 'todos los años'}`;
+    renderTable('tblAvg', avgAOA(F, R));
+    $('#noteAvg').textContent = `Promedio = venta del período ÷ días calendario del período (todas las tiendas que pasan los filtros). Semana = 7 días${mes ? '' : '; mes = año ÷ 12, así el acumulado al corte también se puede comparar con años completos'}. "Var %" compara el promedio con el del año anterior.${avgSt.per === 'full' && !mes ? ` * ${C.y} va hasta el corte (${C.ytdLabel(C.y)}).` : ''}`;
+  }
+  function initAvg() {
+    const re = () => renderAvg(lastFA, lastRA);
+    $('#avgPer').addEventListener('click', (e) => { const b = e.target.closest('[data-p]'); if (!b) return; avgSt.per = b.dataset.p; $$('#avgPer [data-p]').forEach((x) => x.classList.toggle('on', x === b)); re(); });
+    $('#avgGroup').addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (!b) return; avgSt.group = b.dataset.g; $$('#avgGroup [data-g]').forEach((x) => x.classList.toggle('on', x === b)); re(); });
   }
 
   // ---------------------------------------------------------------- render
@@ -2564,7 +2631,7 @@
 
   // ---------------------------------------------------------------- Por año: comparativa por tienda
   // Venta Paraíso y Venta Competencia siempre por separado (nunca sumadas).
-  const sy = { group: 'p', per: 'ytd', chain: '', coord: '', q: '', show: 'all', sort: null, by: 'tienda' };
+  const sy = { avg: '', group: 'p', per: 'ytd', chain: '', coord: '', q: '', show: 'all', sort: null, by: 'tienda' };
   const coordOfStore = () => {
     const m = new Map();
     for (const t of coordData?.tiendas || []) m.set(t.cadena + '\u0001' + t.tienda, t.coordinador);
@@ -2584,8 +2651,13 @@
       const per = modMes ? 'ytd' : mes ? 'month' : sy.per;
       return (grp === 'p' ? o.yp?.[y] : grp === 'c' ? o.yc?.[y] : o.y[y])?.[per] || 0;
     };
+    // Mostrar promedio: se divide la venta de cada año entre los días (semanas, meses) de su período.
+    const oneMonth = modMes || !!mes || sy.per === 'month';
+    const avg = sy.avg === 'm' && oneMonth ? '' : sy.avg;
+    const dayPer = modMes ? 'ytd' : mes ? 'ytd' : sy.per;
+    const divs = ys.map((y) => (avg ? avgDiv(periodDays(C, y, dayPer, modMes ? F.lab.mes : mes), avg, y) : 1));
     let rows = [...R.byStore.values()].map((o) => {
-      const vals = ys.map((y) => val(o, y));
+      const vals = ys.map((y, i) => val(o, y) / divs[i]);
       const a = vals[ys.indexOf(P)] ?? 0, b = vals[ys.indexOf(Y)] ?? 0;
       return { tienda: o.tienda, cadena: o.cadena, coord: coords.get(o.cadena + '\u0001' + o.tienda) || '—', vals, a, b, d: b - a, p: a ? varPct(b, a) : null };
     }).filter((r) => r.vals.some((v) => v));
@@ -2617,7 +2689,7 @@
     const key = (r) => (s2.k === 'tienda' ? r.tienda : s2.k === 'cadena' ? r.cadena : s2.k === 'coord' ? r.coord : s2.k === 'name' ? r.name : s2.k === 'n' ? r.n : s2.k === 'p' ? (r.p ?? -Infinity) : s2.k === 'd' ? r.d : r.vals[ys.indexOf(+s2.k.slice(1))] || 0);
     rows = [...rows].sort((x, y) => { const a = key(x), b = key(y); return (typeof a === 'string' ? a.localeCompare(b, 'es') : a - b) * s2.dir; });
     const tot = ys.map((_, i) => rows.reduce((s3, r) => s3 + r.vals[i], 0));
-    return { Y, P, ys, rows, all, chains, coordList, tot, sort: s2, grp, mes, modMes };
+    return { Y, P, ys, rows, all, chains, coordList, tot, sort: s2, grp, mes, modMes, avg, oneMonth };
   }
 
   function renderStoreYears(F, R) {
@@ -2633,7 +2705,11 @@
     ms.value = String(M.mes || C.m);
     const grpTxt = M.grp === 'p' ? 'Venta Paraíso' : M.grp === 'c' ? 'Venta Competencia' : 'Venta';
     const porTxt = sy.by === 'coord' ? 'coordinador' : sy.by === 'cadena' ? 'cadena' : 'tienda';
-    $('#ttlStoreYears').textContent = `${grpTxt} por ${porTxt} · ${perTxt}`;
+    const avgTxt = { m: ' promedio por mes', w: ' promedio por semana', d: ' promedio por día' }[M.avg] || '';
+    $('#ttlStoreYears').textContent = `${grpTxt}${avgTxt} por ${porTxt} · ${perTxt}`;
+    const so = $('#syAvg');
+    so.querySelector('option[value="m"]').disabled = M.oneMonth;
+    so.value = M.avg;
     const fill = (sel, list, cur, all) => { sel.innerHTML = `<option value="">${all}</option>` + list.map((x) => `<option${x === cur ? ' selected' : ''}>${esc(x)}</option>`).join(''); };
     fill($('#syChain'), M.chains, sy.chain, 'Todas las cadenas');
     fill($('#syCoord'), M.coordList, sy.coord, 'Todos los coordinadores');
@@ -2674,6 +2750,7 @@
     $('#syGroup').addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (!b) return; sy.group = b.dataset.g; $$('#syGroup [data-g]').forEach((x) => x.classList.toggle('on', x === b)); rerender(); });
     $('#syPer').addEventListener('click', (e) => { const b = e.target.closest('[data-p]'); if (!b) return; sy.per = b.dataset.p; $$('#syPer [data-p]').forEach((x) => x.classList.toggle('on', x === b)); rerender(); });
     $('#syMonth').addEventListener('change', (e) => { sy.month = +e.target.value; rerender(); });
+    $('#syAvg').addEventListener('change', (e) => { sy.avg = e.target.value; rerender(); });
     $('#syBy').addEventListener('click', (e) => { const b = e.target.closest('[data-by]'); if (!b) return; sy.by = b.dataset.by; sy.sort = null; $$('#syBy [data-by]').forEach((x) => x.classList.toggle('on', x === b)); rerender(); });
     $('#syChain').addEventListener('change', (e) => { sy.chain = e.target.value; rerender(); });
     $('#syCoord').addEventListener('change', (e) => { sy.coord = e.target.value; rerender(); });
@@ -3456,6 +3533,7 @@
       const FA = lastFA || F, RA = lastRA || R, ttl = FA.lab?.mes ? ` · ${FA.lab.tlMain}` : '';
       const out = [{ name: 'Por año', title: 'Evaluación por año' + ttl, T: yearsAOA(FA, RA) }];
       if (FA.showShare) out.push({ name: 'Paraíso vs Competencia', title: 'Paraíso vs Competencia por año' + ttl, T: groupsAOA(FA, RA) });
+      out.push({ name: 'Promedios', title: $('#ttlAvg').textContent, T: avgAOA(FA, RA) });
       out.push(...growthSheets());
       out.push({ name: sy.by === 'coord' ? 'Por coordinador' : sy.by === 'cadena' ? 'Por cadena' : 'Por tienda', title: $('#ttlStoreYears').textContent, T: storeYearsAOA() });
       return out;
@@ -3572,7 +3650,7 @@
   // ---------------------------------------------------------------- copiar / exportar
   function aoaFor(id) {
     const F = lastF, R = lastR;
-    return { cmpSoles: () => cmpAOA('v'), cmpUnd: () => cmpAOA('u'), cmpWeek: () => weekAOA('v'), cmpWeekUnd: () => weekAOA('u'), groups: () => groupsAOA(F, R), years: () => yearsAOA(F, R) }[id]();
+    return { cmpSoles: () => cmpAOA('v'), cmpUnd: () => cmpAOA('u'), cmpWeek: () => weekAOA('v'), cmpWeekUnd: () => weekAOA('u'), groups: () => groupsAOA(F, R), years: () => yearsAOA(F, R), avg: () => avgAOA(lastFA || F, lastRA || R) }[id]();
   }
   async function copyTable(id) {
     const T = aoaFor(id);
@@ -3800,7 +3878,7 @@
     initAdmin();
     initMail();
     initApk();
-    initStoreYears();
+    initStoreYears(); initAvg();
     initGrowth();
     state.anualMes = +(store.get('anualMes', 0) || 0);
     $('#anualMes').addEventListener('change', (e) => { state.anualMes = +e.target.value; store.set('anualMes', state.anualMes); if (lastF) renderAnualAll(lastF, lastR); });
