@@ -751,3 +751,17 @@ body.pdf-mode .table-wrap { max-height: none !important; overflow: visible !impo
 .anual-bar select:focus { outline: 2px solid var(--sky); outline-offset: 1px; }
 .anual-bar-note { font-size: 13px; color: var(--text-2); }
 .sy-table .up { color: #0E8F6B; font-weight: 700; } .sy-table .down { color: #D42E43; font-weight: 700; }
+
+/* Análisis de crecimiento */
+.gx-heat-wrap { overflow-x: auto; }
+.gx-heat { border-collapse: separate; border-spacing: 4px; width: 100%; min-width: 860px; font-family: "Plus Jakarta Sans", sans-serif; }
+.gx-heat th { font: 700 12px "Plus Jakarta Sans", sans-serif; color: var(--text-2); padding: 4px 2px; text-align: center; }
+.gx-heat th.yr { text-align: left; font: 800 14px "Sora", sans-serif; color: var(--night); padding-right: 8px; }
+.gx-heat th.sel { color: var(--night); text-decoration: underline; text-underline-offset: 4px; }
+.gx-heat td { border-radius: 8px; padding: 7px 4px; text-align: center; min-width: 62px; }
+.gx-heat td b { display: block; font-size: 13px; }
+.gx-heat td span { display: block; font-size: 10.5px; opacity: .85; margin-top: 1px; }
+.gx-heat td.sel { box-shadow: 0 0 0 2px var(--night); }
+.gx-heat td.tot { border-left: 3px solid #fff; }
+.gx-legend .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin: 0 4px 0 10px; vertical-align: -2px; }
+.gx-alert-tools { margin: 0; }

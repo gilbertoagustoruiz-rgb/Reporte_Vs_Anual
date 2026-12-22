@@ -585,7 +585,7 @@
       serverData = await api('/api/data' + accQuery());
       cmp.data = null; cmp.cache = null;
       const firstLoad = !state.loadedOnce; state.loadedOnce = true;
-      api('/api/coordinadores' + accQuery()).then((r) => { coordData = r; renderCoord(); fillCoordList(); renderStoreYears(lastFA, lastRA); }).catch(() => {});
+      api('/api/coordinadores' + accQuery()).then((r) => { coordData = r; renderCoord(); fillCoordList(); renderStoreYears(lastFA, lastRA); if (gxLast) renderGrowth(gxLast.F0, gxLast.R0, lastFA, lastRA); }).catch(() => {});
       applyServerData(serverData);
       renderScope();
       st.hidden = true;
@@ -1124,6 +1124,7 @@
     renderKpis(F, R);
     renderAnual(F, R);
     renderYearCharts(F, R);
+    renderGrowth(F0, R0, F, R);
     renderTable('tblYears', yearsAOA(F, R));
     $('#groupsCard').hidden = !F.showShare;
     $('#ttlGroups').textContent = F.lab.groups;
@@ -2385,6 +2386,182 @@
     }).join('');    renderStoreYears(F, R);
   }
 
+  // ---------------------------------------------------------------- Por año: análisis de crecimiento
+  // Mapa de calor mes × año, cascada de la diferencia y alertas de tiendas que vienen cayendo.
+  // Venta Paraíso y Venta Competencia siempre por separado.
+  const gx = { group: 'p', wfBy: 'cadena', min: 3, coord: '' };
+  let gxLast = null;
+  const gxPick = () => {
+    const gi = !state.hasBrand ? 0 : gx.group === 'p' ? 1 : 2;
+    const yk = !state.hasBrand ? 'y' : gx.group === 'p' ? 'yp' : 'yc';
+    const name = !state.hasBrand ? 'Venta' : gx.group === 'p' ? 'Venta Paraíso' : 'Venta Competencia';
+    return { gi, yk, name };
+  };
+  // Color de la variación: verde si crece, rojo si cae, gris si no hay con qué comparar.
+  const heatBg = (v) => (v == null ? '#EEF0F6' : v >= 0.1 ? '#0E8F6B' : v >= 0.03 ? '#3FBF95' : v >= 0 ? '#BDEBD8' : v > -0.03 ? '#F8CDD3' : v > -0.1 ? '#EE7C8A' : '#C2283B');
+  const heatInk = (v) => (v == null || (v > -0.03 && v < 0.03) ? '#1B1F4B' : '#fff');
+
+  function growthModel(F0, R0) {
+    const C = F0.C, { gi, yk, name } = gxPick();
+    const years = F0.years;
+    const stores = [...R0.byStore.values()];
+    // Venta del mes por año (mes completo) y del mes de corte hasta el mismo día.
+    const mon = (y, m) => stores.reduce((a, o) => a + (o.ym?.[y * 100 + m]?.[gi] || 0), 0);
+    const fair = (y) => stores.reduce((a, o) => a + (o[yk]?.[y]?.month || 0), 0);
+    const ytdOf = (y) => stores.reduce((a, o) => a + (o[yk]?.[y]?.ytd || 0), 0);
+    const fullOf = (y) => stores.reduce((a, o) => a + (o[yk]?.[y]?.full || 0), 0);
+    const grid = years.map((y) => {
+      const cells = [];
+      for (let m = 1; m <= 12; m++) {
+        if (y === C.y && m > C.m) { cells.push(null); continue; }
+        let v, base;
+        if (m === C.m && (y === C.y || y === C.y - 1)) {
+          // Mes de corte: el año en curso va hasta el día de corte; se compara con el mismo tramo del año anterior.
+          v = y === C.y ? fair(y) : mon(y, m);
+          base = y === C.y ? fair(y - 1) : mon(y - 1, m);
+        } else { v = mon(y, m); base = mon(y - 1, m); }
+        cells.push({ v, p: years.includes(y - 1) && base > 0 ? varPct(v, base) : null, partial: y === C.y && m === C.m });
+      }
+      const tv = y === C.y ? ytdOf(y) : fullOf(y), tb = y === C.y ? ytdOf(y - 1) : fullOf(y - 1);
+      return { y, cells, tot: { v: tv, p: years.includes(y - 1) && tb > 0 ? varPct(tv, tb) : null, partial: y === C.y } };
+    });
+    return { C, years, grid, name, gi, yk };
+  }
+
+  function renderGrowth(F0, R0, FA, RA) {
+    if (!F0 || !R0) return;
+    gxLast = { F0, R0, FA, RA };
+    $('#gxGroup').hidden = !state.hasBrand;
+    const H = growthModel(F0, R0), C = H.C, sel = state.anualMes || 0;
+    // 1) Mapa de calor
+    $('#gxHeatSub').textContent = `${H.name}: cada celda es la venta del mes y su variación frente al mismo mes del año anterior. ${C.monthLabel} ${C.y} va hasta el día ${C.d || 'de corte'} y se compara con el mismo tramo de ${C.y - 1}.`;
+    const cell = (c, extra = '') => (c == null ? `<td class="${extra}" style="background:transparent"></td>`
+      : `<td class="${extra}" style="background:${heatBg(c.p)};color:${heatInk(c.p)}" title="${esc(money(c.v))}${c.p == null ? '' : ` · ${pct(c.p)}`}${c.partial ? ' (al corte)' : ''}"><b>${c.p == null ? '—' : pct(c.p)}</b><span>${moneyShort(c.v)}${c.partial ? '*' : ''}</span></td>`);
+    $('#gxHeat').innerHTML = `<thead><tr><th></th>${MESES.map((m, i) => `<th class="${sel === i + 1 ? 'sel' : ''}">${m}</th>`).join('')}<th>Año</th></tr></thead><tbody>${
+      H.grid.map((r) => `<tr><th class="yr">${r.y}</th>${r.cells.map((c, i) => cell(c, sel === i + 1 ? 'sel' : '')).join('')}${cell(r.tot, 'tot')}</tr>`).join('')}</tbody>`;
+
+    // 2) Cascada: de dónde sale la diferencia (sigue al mes o acumulado elegido en "Evaluar")
+    const Fw = FA || F0, Rw = RA || R0, Y = Fw.C.y, P = Y - 1;
+    const coords = coordOfStore();
+    const agg = new Map();
+    for (const o of Rw.byStore.values()) {
+      const a = o[H.yk]?.[P]?.ytd || 0, b = o[H.yk]?.[Y]?.ytd || 0;
+      if (!a && !b) continue;
+      const k = gx.wfBy === 'coord' ? coords.get(o.cadena + '\u0001' + o.tienda) || 'SIN COORDINADOR' : o.cadena;
+      const g = agg.get(k) || agg.set(k, { k, a: 0, b: 0 }).get(k);
+      g.a += a; g.b += b;
+    }
+    const all = [...agg.values()].map((g) => ({ ...g, d: g.b - g.a }));
+    const A = all.reduce((s, g) => s + g.a, 0), B = all.reduce((s, g) => s + g.b, 0);
+    const per = Fw.lab?.mes ? Fw.lab.corte : 'acumulado al corte';
+    $('#gxWfTitle').textContent = `De dónde sale la diferencia · ${H.name} ${per}`;
+    $('#gxWfSub').textContent = Fw.years.includes(P)
+      ? `Parte de lo vendido en ${P} y suma o resta lo que aporta cada ${gx.wfBy === 'coord' ? 'coordinador' : 'cadena'} hasta llegar a ${Y}. ${B >= A ? 'Crecimiento' : 'Caída'} total: ${signMoney(B - A)} (${pct(varPct(B, A))}).`
+      : 'No hay año anterior para comparar.';
+    const sorted = all.filter((g) => g.d).sort((x, y) => Math.abs(y.d) - Math.abs(x.d));
+    const top = sorted.slice(0, 10).sort((x, y) => y.d - x.d), rest = sorted.slice(10);
+    if (rest.length) top.push({ k: `Otras ${rest.length}`, d: rest.reduce((s, g) => s + g.d, 0) });
+    const labels = [String(P), ...top.map((g) => (g.k.length > 16 ? g.k.slice(0, 15) + '…' : g.k)), String(Y)];
+    let run = A; const floats = [[0, A]], deltas = [null];
+    for (const g of top) { floats.push([run, run + g.d]); deltas.push(g.d); run += g.d; }
+    floats.push([0, B]); deltas.push(null);
+    const lo = Math.min(...floats.slice(1, -1).flat(), A, B), hi = Math.max(...floats.flat());
+    const rawMin = Math.max(0, lo - (hi - lo) * 0.6), stepR = 10 ** Math.floor(Math.log10(Math.max(1, hi - rawMin)));
+    const yMin = Math.max(0, Math.floor(rawMin / stepR) * stepR); // eje que empieza en una cifra redonda
+    const colors = deltas.map((d, i) => (i === 0 || i === deltas.length - 1 ? '#5B6188' : d >= 0 ? '#14B88A' : '#F0475A'));
+    const wfLabels = {
+      id: 'wfLabels',
+      afterDatasetsDraw(c) {
+        const x = c.ctx; x.save(); x.font = '700 11px "Plus Jakarta Sans", sans-serif'; x.textAlign = 'center'; x.textBaseline = 'bottom';
+        c.getDatasetMeta(0).data.forEach((bar, i) => {
+          const d = deltas[i], t = d == null ? money(floats[i][1]) : signMoney(d);
+          x.fillStyle = d == null ? '#1B1F4B' : d >= 0 ? '#0E8F6B' : '#D42E43';
+          x.fillText(t, bar.x, Math.min(bar.y, bar.base) - 4);
+        });
+        x.restore();
+      },
+    };
+    state.charts.wf?.destroy();
+    state.charts.wf = new Chart($('#chartWaterfall'), {
+      type: 'bar',
+      data: { labels, datasets: [{ data: floats.map((f, i) => (i === 0 || i === floats.length - 1 ? [yMin, f[1]] : f)), backgroundColor: colors, borderRadius: 4, borderSkipped: false, barPercentage: 0.8, categoryPercentage: 0.9 }] },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: $('#chartWaterfall').offsetParent ? { duration: 250 } : false,
+        layout: { padding: { top: 18 } },
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => { const d = deltas[c.dataIndex]; return d == null ? ` ${money(floats[c.dataIndex][1])}` : ` ${signMoney(d)}`; } } } },
+        scales: { x: { grid: { display: false }, ticks: { color: TICK, maxRotation: 40, minRotation: 0, autoSkip: false, font: { size: 11 } } }, y: { min: yMin, grid: { color: GRID }, border: { display: false }, ticks: { color: TICK, callback: (v) => money(v), maxTicksLimit: 6 } } },
+      },
+      plugins: [wfLabels],
+    });
+
+    // 3) Alertas: tiendas con meses seguidos cayendo hasta el mes de corte
+    renderAlerts();
+  }
+
+  function alertsModel() {
+    const { F0, R0 } = gxLast, C = F0.C, { gi, yk } = gxPick();
+    const coords = coordOfStore();
+    const months = [];
+    for (let i = 0, y = C.y, m = C.m; i < 12; i++) { months.push([y, m]); m--; if (!m) { m = 12; y--; } }
+    const out = [];
+    for (const o of R0.byStore.values()) {
+      let streak = 0, cur = 0, prev = 0, lastP = null;
+      for (const [y, m] of months) {
+        let b, a;
+        if (y === C.y && m === C.m) { b = o[yk]?.[y]?.month || 0; a = o[yk]?.[y - 1]?.month || 0; }
+        else { b = o.ym?.[y * 100 + m]?.[gi] || 0; a = o.ym?.[(y - 1) * 100 + m]?.[gi] || 0; }
+        if (!(a > 0 && b < a)) break;
+        if (lastP == null) lastP = varPct(b, a);
+        streak++; cur += b; prev += a;
+      }
+      if (streak >= gx.min) {
+        const first = months[streak - 1];
+        out.push({ tienda: o.tienda, cadena: o.cadena, coord: coords.get(o.cadena + '\u0001' + o.tienda) || '—', streak, cur, prev, d: cur - prev, p: varPct(cur, prev), lastP,
+          desde: `${MESES[first[1] - 1]} ${String(first[0]).slice(2)}` });
+      }
+    }
+    return out.sort((a, b) => b.streak - a.streak || a.d - b.d);
+  }
+
+  function renderAlerts() {
+    if (!gxLast) return;
+    const C = gxLast.F0.C, { name } = gxPick();
+    let rows = alertsModel();
+    const coordList = [...new Set(rows.map((r) => r.coord))].sort((x, y) => x.localeCompare(y, 'es'));
+    const sel = $('#gxCoord');
+    sel.innerHTML = '<option value="">Todos los coordinadores</option>' + coordList.map((c) => `<option${c === gx.coord ? ' selected' : ''}>${esc(c)}</option>`).join('');
+    if (gx.coord && coordList.includes(gx.coord)) rows = rows.filter((r) => r.coord === gx.coord); else gx.coord = '';
+    const loss = rows.reduce((s, r) => s + r.d, 0);
+    $('#gxAlertSum').innerHTML = rows.length
+      ? `<b>${num(rows.length)}</b> ${rows.length === 1 ? 'tienda lleva' : 'tiendas llevan'} ${gx.min} meses o más vendiendo menos que el año anterior (${name}). En esos meses dejaron de vender <span class="down">${money(Math.abs(loss))}</span> frente al año anterior.`
+      : `Ninguna tienda lleva ${gx.min} meses o más cayendo (${name}).`;
+    $('#tblAlerts').innerHTML = `<thead><tr><th>Tienda</th><th>Cadena</th><th>Coordinador</th><th class="num">Meses cayendo</th><th>Desde</th><th class="num">Venta en esos meses</th><th class="num">Año anterior</th><th class="num">Var %</th><th class="num">Var S/</th><th class="num">${C.monthLabel.slice(0, 3)} (al corte)</th></tr></thead><tbody>${
+      rows.slice(0, 300).map((r) => `<tr><td>${esc(r.tienda)}</td><td>${esc(r.cadena)}</td><td>${esc(r.coord)}</td><td class="num"><b>${r.streak}</b></td><td>${r.desde}</td><td class="num">${money(r.cur)}</td><td class="num">${money(r.prev)}</td><td class="num down">${pct(r.p)}</td><td class="num down">${signMoney(r.d)}</td><td class="num ${dirCls(r.lastP)}">${pct(r.lastP)}</td></tr>`).join('')
+      || '<tr><td colspan="10" class="muted">Sin alertas con estos filtros.</td></tr>'}</tbody>`;
+  }
+
+  function growthSheets() {
+    if (!gxLast) return [];
+    const H = growthModel(gxLast.F0, gxLast.R0);
+    const heatT = { head: ['Año', ...MESES_LARGO, 'Año'], rows: [], foot: [], types: ['t', ...Array(13).fill('$')] };
+    const varT = { head: ['Año', ...MESES_LARGO, 'Año'], rows: [], foot: [], types: ['t', ...Array(13).fill('%')] };
+    for (const r of H.grid) { heatT.rows.push([String(r.y), ...r.cells.map((c) => c?.v ?? null), r.tot.v]); varT.rows.push([String(r.y), ...r.cells.map((c) => c?.p ?? null), r.tot.p]); }
+    const al = alertsModel().filter((r) => !gx.coord || r.coord === gx.coord);
+    return [
+      { name: 'Mes a mes', title: `${H.name} por mes y año`, T: heatT },
+      { name: 'Mes a mes var', title: `${H.name}: variación vs mismo mes del año anterior`, T: varT },
+      { name: 'Alertas', title: `Tiendas con ${gx.min} meses o más cayendo (${H.name})`, T: { head: ['Tienda', 'Cadena', 'Coordinador', 'Meses cayendo', 'Desde', 'Venta en esos meses', 'Año anterior', 'Var %', 'Var S/'], rows: al.map((r) => [r.tienda, r.cadena, r.coord, r.streak, r.desde, r.cur, r.prev, r.p, r.d]), foot: [], types: ['t', 't', 't', 'n', 't', '$', '$', '%', '$'] } },
+    ];
+  }
+
+  function initGrowth() {
+    const again = () => gxLast && renderGrowth(gxLast.F0, gxLast.R0, lastFA, lastRA);
+    $('#gxGroup').addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (!b) return; gx.group = b.dataset.g; $$('#gxGroup [data-g]').forEach((x) => x.classList.toggle('on', x === b)); again(); });
+    $('#gxWfBy').addEventListener('click', (e) => { const b = e.target.closest('[data-by]'); if (!b) return; gx.wfBy = b.dataset.by; $$('#gxWfBy [data-by]').forEach((x) => x.classList.toggle('on', x === b)); again(); });
+    $('#gxMin').addEventListener('change', (e) => { gx.min = +e.target.value; renderAlerts(); });
+    $('#gxCoord').addEventListener('change', (e) => { gx.coord = e.target.value; renderAlerts(); });
+  }
+
   // ---------------------------------------------------------------- Por año: comparativa por tienda
   // Venta Paraíso y Venta Competencia siempre por separado (nunca sumadas).
   const sy = { group: 'p', per: 'ytd', chain: '', coord: '', q: '', show: 'all', sort: null, by: 'tienda' };
@@ -3279,6 +3456,7 @@
       const FA = lastFA || F, RA = lastRA || R, ttl = FA.lab?.mes ? ` · ${FA.lab.tlMain}` : '';
       const out = [{ name: 'Por año', title: 'Evaluación por año' + ttl, T: yearsAOA(FA, RA) }];
       if (FA.showShare) out.push({ name: 'Paraíso vs Competencia', title: 'Paraíso vs Competencia por año' + ttl, T: groupsAOA(FA, RA) });
+      out.push(...growthSheets());
       out.push({ name: sy.by === 'coord' ? 'Por coordinador' : sy.by === 'cadena' ? 'Por cadena' : 'Por tienda', title: $('#ttlStoreYears').textContent, T: storeYearsAOA() });
       return out;
     }
@@ -3623,6 +3801,7 @@
     initMail();
     initApk();
     initStoreYears();
+    initGrowth();
     state.anualMes = +(store.get('anualMes', 0) || 0);
     $('#anualMes').addEventListener('change', (e) => { state.anualMes = +e.target.value; store.set('anualMes', state.anualMes); if (lastF) renderAnualAll(lastF, lastR); });
   }

@@ -412,6 +412,51 @@
         </article>
       </section>
 
+      <section class="story" id="growthCard">
+        <h2 class="story-title">Análisis de crecimiento</h2>
+        <div class="sy-tools">
+          <div class="seg" id="gxGroup" role="tablist" aria-label="Grupo de marcas">
+            <button type="button" class="on" data-g="p">Venta Paraíso</button>
+            <button type="button" data-g="c">Venta Competencia</button>
+          </div>
+          <span class="muted small">Paraíso y Competencia siempre por separado.</span>
+        </div>
+        <article class="panel">
+          <div class="panel-head"><h3>Mes a mes, año a año</h3></div>
+          <p class="panel-sub" id="gxHeatSub">Cada celda es la venta del mes y su variación frente al mismo mes del año anterior.</p>
+          <div class="table-wrap gx-heat-wrap"><table id="gxHeat" class="gx-heat"></table></div>
+          <p class="note gx-legend"><span class="sw" style="background:#0E8F6B"></span>+10% o más <span class="sw" style="background:#7DD3B0"></span>0 a +10% <span class="sw" style="background:#F4A3AE"></span>0 a −10% <span class="sw" style="background:#C2283B"></span>−10% o menos <span class="sw" style="background:#EEF0F6"></span>sin año anterior</p>
+        </article>
+        <article class="panel">
+          <div class="panel-head">
+            <h3 id="gxWfTitle">De dónde sale la diferencia</h3>
+            <div class="seg" id="gxWfBy" role="tablist" aria-label="Ver por">
+              <button type="button" class="on" data-by="cadena">Por cadena</button>
+              <button type="button" data-by="coord">Por coordinador</button>
+            </div>
+          </div>
+          <p class="panel-sub" id="gxWfSub"></p>
+          <div class="chart-box tall"><canvas id="chartWaterfall" role="img" aria-label="Cascada de la diferencia entre años"></canvas></div>
+        </article>
+        <article class="panel">
+          <div class="panel-head">
+            <h3>Tiendas que vienen cayendo</h3>
+            <div class="sy-tools gx-alert-tools">
+              <select id="gxMin" aria-label="Meses seguidos cayendo">
+                <option value="2">2 meses o más</option>
+                <option value="3" selected>3 meses o más</option>
+                <option value="4">4 meses o más</option>
+                <option value="6">6 meses o más</option>
+              </select>
+              <select id="gxCoord" aria-label="Coordinador"></select>
+            </div>
+          </div>
+          <p class="sy-summary" id="gxAlertSum"></p>
+          <div class="table-wrap sy-table"><table id="tblAlerts" class="tbl cmp"></table></div>
+          <p class="note">Cuenta los meses seguidos, hasta el mes de corte, en que la tienda vendió menos que en el mismo mes del año anterior. El mes de corte se compara hasta el mismo día.</p>
+        </article>
+      </section>
+
       <section class="story" id="storeYearsCard">
         <h2 class="story-title">Comparativa por coordinador, cadena y tienda</h2>
         <article class="panel">
