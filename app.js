@@ -1010,6 +1010,156 @@
 
   // ---------------------------------------------------------------- tablas (datos reutilizados para copiar y exportar)
   // types: t texto · $ soles · % variación con signo · p porcentaje · n número
+
+  // ---------------------------------------------------------------- Por año: descargar un mes completo
+  // Excel con el mes elegido en todos los años: resumen, por día, por semana del mes, por coordinador, cadena, tienda y marca, y el detalle.
+  function mesDlMonth() { const F = lastFA; if (!F) return 0; return F.lab?.mes || F.C.m; }
+  function updateMesDlBtn() {
+    const b = $('#btnMesXlsx'); if (!b) return;
+    const m = mesDlMonth(); b.hidden = !m;
+    if (m) b.textContent = `Descargar ${MESES_LARGO[m - 1].toLowerCase()} completo (Excel)`;
+  }
+  async function downloadMonth() {
+    const F = lastFA; if (!F) return toast('Todavía no hay datos para descargar.');
+    const C = F.C, mes = mesDlMonth(), name = MESES_LARGO[mes - 1];
+    const btn = $('#btnMesXlsx'); btn.disabled = true;
+    toast(`Preparando ${name.toLowerCase()} de todos los años…`);
+    try {
+      const q = new URLSearchParams({ mes, cob: F.cob || 'all', desde: F.from });
+      if (F.chain) q.set('cadena', F.chain);
+      if (state.acc) q.set('acc', state.acc);
+      const d = await api('/api/mes?' + q.toString());
+      const sheets = monthSheets(d, F, mes);
+      if (!sheets) return toast(`No hay detalle diario de ${name.toLowerCase()} con estos filtros.`);
+      const filt = [COB_LABEL[F.cob] || '', F.chain ? `Cadena: ${F.chain}` : ''].filter(Boolean).join(' · ');
+      const buf = await workbookBuffer(sheets, `${name} de cada año · corte ${C.dateText}${filt ? ' · ' + filt : ''}${scopeText()}`);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([buf], { type: XLSX_MIME }));
+      a.download = `Reporte_Vs_Anual_${name}_todos_los_anios_${stamp()}.xlsx`;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      toast(`Listo: ${name.toLowerCase()} descargado.`);
+    } catch (e) { toast(e.message); } finally { btn.disabled = false; }
+  }
+  function monthSheets(d, F, mes) {
+    const C = F.C, name = MESES_LARGO[mes - 1], low = name.toLowerCase();
+    const D = d.dict, ys = [...new Set(d.rows.map((r) => r[0]))].filter((y) => F.years.includes(y)).sort((a, b) => a - b);
+    if (!ys.length) return null;
+    const fair = mes === C.m && !!C.d; // mes de corte: los años se comparan del 1 al día de corte
+    const lim = fair ? C.d : 31, tramo = fair ? `1–${C.d}` : 'mes completo';
+    const Y = ys[ys.length - 1], P = ys.includes(Y - 1) ? Y - 1 : null;
+    const nm = (k, i) => D[k][i] || '';
+    const grp = (marca) => (tipoDe(marca) === 'paraiso' ? 'p' : 'c');
+    // Acumuladores: clave -> { [año]: {p, c, up, uc} }
+    const bag = () => new Map();
+    const add = (map, key, y, g, v, u, meta) => {
+      let o = map.get(key); if (!o) { o = { meta, y: {} }; map.set(key, o); }
+      const t = o.y[y] || (o.y[y] = { p: 0, c: 0, up: 0, uc: 0 });
+      t[g] += v; t['u' + g] += u;
+    };
+    const tot = bag(), totFull = bag(), byDay = bag(), byWk = bag(), byCoord = bag(), byChain = bag(), byStore = bag(), byBrand = bag();
+    const storeCoord = new Map(), stores = {};
+    const detail = [];
+    for (const r of d.rows) {
+      const [y, sem, dia, ci, ti, ki, mi, cob, v, u] = r;
+      if (!ys.includes(y)) continue;
+      const cad = nm('cadenas', ci), tie = nm('tiendas', ti), coord = nm('coords', ki), marca = nm('marcas', mi), g = grp(marca);
+      const sk = cad + '\u0001' + tie;
+      if (coord && (!storeCoord.has(sk) || storeCoord.get(sk).y <= y)) storeCoord.set(sk, { y, c: coord });
+      add(totFull, 'all', y, g, v, u);
+      add(byDay, dia, y, g, v, u);
+      add(byWk, Math.min(5, Math.ceil(dia / 7)), y, g, v, u);
+      detail.push([y, MESES[mes - 1], sem, dia, `${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${y}`, cad, tie, coord || '—', marca || '(sin marca)', g === 'p' ? 'Venta Paraíso' : 'Venta Competencia', cob === 1 ? 'Sí' : cob === 0 ? 'No' : '—', v, u]);
+      if (dia > lim) continue; // de aquí abajo, mismo tramo en todos los años
+      add(tot, 'all', y, g, v, u);
+      if (v) (stores[y] || (stores[y] = new Set())).add(sk);
+      add(byChain, cad, y, g, v, u);
+      add(byStore, sk, y, g, v, u, { cad, tie });
+      add(byBrand, marca || '(sin marca)', y, g, v, u, { g });
+      add(byCoord, '\u0000' + sk, y, g, v, u, { sk }); // se reagrupa por coordinador al final (con el coordinador vigente de la tienda)
+    }
+    if (!detail.length) return null;
+    const coordOf = (sk) => storeCoord.get(sk)?.c || '—';
+    const coords = bag();
+    for (const [, o] of byCoord) for (const y of Object.keys(o.y)) { const t = o.y[y], k = coordOf(o.meta.sk); add(coords, k, +y, 'p', t.p, t.up); add(coords, k, +y, 'c', t.c, t.uc); }
+    const val = (o, y, g) => o?.y[y]?.[g] || 0;
+    const vp = (a, b) => (b ? varPct(a, b) : null);
+    const share = (p, c) => (p + c > 0 ? p / (p + c) : null);
+    const sheets = [];
+    // Resumen
+    {
+      const T0 = tot.get('all'), TF = totFull.get('all');
+      const head = ['Año', `Venta Paraíso (${tramo})`, 'Var %', `Venta Competencia (${tramo})`, 'Var %', 'Part. Paraíso', 'Und. Paraíso', 'Und. Competencia', 'Tiendas con venta'];
+      const types = ['t', '$', '%', '$', '%', 'p', 'n', 'n', 'n'];
+      if (fair) { head.push('Venta Paraíso (mes completo)', 'Venta Competencia (mes completo)'); types.push('$', '$'); }
+      const rows = ys.map((y, i) => {
+        const p = val(T0, y, 'p'), c = val(T0, y, 'c'), pp = i ? val(T0, ys[i - 1], 'p') : 0, pc = i ? val(T0, ys[i - 1], 'c') : 0;
+        const row = [String(y), p, ys[i - 1] === y - 1 ? vp(p, pp) : null, c, ys[i - 1] === y - 1 ? vp(c, pc) : null, share(p, c), val(T0, y, 'up'), val(T0, y, 'uc'), stores[y]?.size || 0];
+        if (fair) row.push(y === C.y ? null : val(TF, y, 'p'), y === C.y ? null : val(TF, y, 'c'));
+        return row;
+      });
+      sheets.push({ name: 'Resumen', title: `${name}: Venta Paraíso y Venta Competencia por año${fair ? ` (del 1 al ${C.d} en todos los años)` : ''}`, T: { head, rows, foot: [], types } });
+    }
+    // Por día y por semana del mes (todo el mes)
+    const yearCols = (title, keys, label, map, future = () => false) => {
+      const head = [label], types = ['t'];
+      for (const y of ys) { head.push(`Paraíso ${y}`); types.push('$'); }
+      if (P) { head.push(`Var % Paraíso ${Y} vs ${P}`); types.push('%'); }
+      for (const y of ys) { head.push(`Competencia ${y}`); types.push('$'); }
+      if (P) { head.push(`Var % Competencia ${Y} vs ${P}`); types.push('%'); }
+      const rows = keys.map(([k, lab]) => {
+        const o = map.get(k), cut = future(k); // en el mes de corte, el año en curso no tiene días después del corte
+        const g = (y, gg) => (cut && y === C.y ? null : val(o, y, gg));
+        const row = [lab, ...ys.map((y) => g(y, 'p'))];
+        if (P) row.push(cut && Y === C.y ? null : vp(val(o, Y, 'p'), val(o, P, 'p')));
+        row.push(...ys.map((y) => g(y, 'c')));
+        if (P) row.push(cut && Y === C.y ? null : vp(val(o, Y, 'c'), val(o, P, 'c')));
+        return row;
+      });
+      return { name: title, T: { head, rows, foot: [], types } };
+    };
+    const days = [...byDay.keys()].sort((a, b) => a - b);
+    const sd = yearCols('Por día', days.map((x) => [x, `${x} ${MESES[mes - 1]}`]), 'Día', byDay, (x) => fair && x > C.d);
+    sd.title = `${name} día por día${fair ? ` (${C.y} llega hasta el ${C.d})` : ''}`; sheets.push(sd);
+    const wkLab = (w) => (w < 5 ? `Sem ${w} (días ${w * 7 - 6}–${w * 7})` : `Sem 5 (días 29–fin)`) + (fair && C.d >= w * 7 - 6 && C.d < (w < 5 ? w * 7 : 31) ? ` · ${C.y} hasta el ${C.d}` : '');
+    const sw = yearCols('Por semana', [...byWk.keys()].sort((a, b) => a - b).map((w) => [w, wkLab(w)]), 'Semana del mes', byWk, (w) => fair && w * 7 - 6 > C.d);
+    sw.title = `${name} por semana del mes (bloques de 7 días, iguales en todos los años)`; sheets.push(sw);
+    // Por coordinador, cadena, tienda, marca (mismo tramo)
+    const rank = (map, cols, metaRow, title, sheet) => {
+      const head = [...cols], types = cols.map(() => 't');
+      for (const y of ys) { head.push(`Paraíso ${y}`); types.push('$'); }
+      if (P) { head.push('Var %', 'Var S/'); types.push('%', '$'); }
+      for (const y of ys) { head.push(`Competencia ${y}`); types.push('$'); }
+      if (P) { head.push('Var %', 'Var S/'); types.push('%', '$'); }
+      head.push(`Part. Paraíso ${Y}`); types.push('p');
+      const rows = [...map.entries()].map(([k, o]) => {
+        const row = [...metaRow(k, o), ...ys.map((y) => val(o, y, 'p'))];
+        if (P) row.push(vp(val(o, Y, 'p'), val(o, P, 'p')), val(o, Y, 'p') - val(o, P, 'p'));
+        row.push(...ys.map((y) => val(o, y, 'c')));
+        if (P) row.push(vp(val(o, Y, 'c'), val(o, P, 'c')), val(o, Y, 'c') - val(o, P, 'c'));
+        row.push(share(val(o, Y, 'p'), val(o, Y, 'c')));
+        return row;
+      }).sort((a, b) => (b[cols.length + ys.length - 1] || 0) - (a[cols.length + ys.length - 1] || 0));
+      sheets.push({ name: sheet, title: `${title} · ${low} ${fair ? `del 1 al ${C.d}` : 'completo'}`, T: { head, rows, foot: [], types } });
+    };
+    rank(coords, ['Coordinador'], (k) => [k], 'Por coordinador', 'Por coordinador');
+    rank(byChain, ['Cadena'], (k) => [k], 'Por cadena', 'Por cadena');
+    rank(byStore, ['Tienda', 'Cadena', 'Coordinador'], (k, o) => [o.meta.tie, o.meta.cad, coordOf(k)], 'Por tienda', 'Por tienda');
+    // Por marca: cada marca va solo en su grupo
+    {
+      const head = ['Marca', 'Grupo', ...ys.map(String)], types = ['t', 't', ...ys.map(() => '$')];
+      if (P) { head.push('Var %', 'Var S/'); types.push('%', '$'); }
+      const rows = [...byBrand.entries()].map(([k, o]) => {
+        const g = o.meta.g, v = (y) => val(o, y, g);
+        const row = [k, g === 'p' ? 'Venta Paraíso' : 'Venta Competencia', ...ys.map(v)];
+        if (P) row.push(vp(v(Y), v(P)), v(Y) - v(P));
+        return row;
+      }).sort((a, b) => (a[1] === b[1] ? (b[1 + ys.length] || 0) - (a[1 + ys.length] || 0) : a[1] === 'Venta Paraíso' ? -1 : 1));
+      sheets.push({ name: 'Por marca', title: `Por marca · ${low} ${fair ? `del 1 al ${C.d}` : 'completo'}`, T: { head, rows, foot: [], types } });
+    }
+    sheets.push({ name: 'Detalle', title: `Detalle diario de ${low} (todas las filas, para tablas dinámicas)`, T: { plain: true, head: ['Año', 'Mes', 'Semana', 'Día', 'Fecha', 'Cadena', 'Tienda', 'Coordinador', 'Marca', 'Grupo', 'Coberturado', 'Venta', 'Unidades'], types: ['n', 't', 'n', 'n', 't', 't', 't', 't', 't', 't', 't', '$', 'n'], rows: detail, foot: [] } });
+    return sheets;
+  }
+
   // ---- Promedios: días calendario que mide cada año en el período elegido.
   const DIM = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
   const DIY = (y) => (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 366 : 365);
@@ -1175,6 +1325,7 @@
     renderGrowth(F0, R0, F, R);
     renderTable('tblYears', yearsAOA(F, R));
     renderAvg(F, R);
+    updateMesDlBtn();
     $('#groupsCard').hidden = !F.showShare;
     $('#ttlGroups').textContent = F.lab.groups;
     if (F.showShare) { renderTable('tblGroups', groupsAOA(F, R)); renderGroupChart(F, R); }
@@ -3576,6 +3727,16 @@
       ws.getCell('A2').value = sub; ws.getCell('A2').font = { size: 10, color: { argb: 'FF7C829E' } };
       if (sh.lines) { sh.lines.forEach((t, i) => { const c = ws.getCell(4 + i, 1); c.value = '• ' + t; c.alignment = { wrapText: true, vertical: 'top' }; }); ws.getColumn(1).width = 140; continue; }
       const T = sh.T, hr = 4;
+      if (T.plain) { // hoja grande: formato por columna, sin estilo celda por celda
+        const header = ws.getRow(hr); header.values = T.head; header.height = 24;
+        header.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NIGHT } }; c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.alignment = { vertical: 'middle', horizontal: 'center' }; });
+        T.rows.forEach((r) => ws.addRow(r.map((v) => (v == null ? '' : v))));
+        T.head.forEach((h, i) => { const col = ws.getColumn(i + 1); col.width = T.types[i] === 't' ? 24 : 12; if (T.types[i] === '$') col.numFmt = '"S/" #,##0.00'; else if (T.types[i] === 'n') col.numFmt = '#,##0'; });
+        ws.getColumn(1).width = 8;
+        ws.views = [{ showGridLines: false, state: 'frozen', ySplit: hr }];
+        if (T.rows.length) ws.autoFilter = { from: { row: hr, column: 1 }, to: { row: hr + T.rows.length, column: T.head.length } };
+        continue;
+      }
       const fmt = (t) => (t === '$' ? '"S/" #,##0.00' : t === '%' ? '+0.0%;-0.0%;0.0%' : t === 'p' ? '0.0%' : t === 'pp' ? '+0.0%;-0.0%' : t === 'n' ? '#,##0' : '@');
       const header = ws.getRow(hr); header.values = T.head; header.height = 30;
       header.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NIGHT } }; c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }; });
@@ -3878,7 +4039,7 @@
     initAdmin();
     initMail();
     initApk();
-    initStoreYears(); initAvg();
+    initStoreYears(); initAvg(); $('#btnMesXlsx').addEventListener('click', downloadMonth);
     initGrowth();
     state.anualMes = +(store.get('anualMes', 0) || 0);
     $('#anualMes').addEventListener('change', (e) => { state.anualMes = +e.target.value; store.set('anualMes', state.anualMes); if (lastF) renderAnualAll(lastF, lastR); });

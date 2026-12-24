@@ -362,6 +362,29 @@ app.get('/api/dias', wrap(auth), wrap(async (req, res) => {
   res.json({ dict, rows });
 }));
 
+// Un mes completo para descargar: detalle diario por tienda, coordinador y marca, de todos los años (mismo alcance que /api/data).
+app.get('/api/mes', wrap(auth), wrap(async (req, res) => {
+  const mes = Number(req.query.mes);
+  if (!Number.isInteger(mes) || mes < 1 || mes > 12) return res.status(400).json({ error: 'Mes no válido.' });
+  const params = [mes];
+  const where = ['mes = $1'];
+  const cob = String(req.query.cob || 'all');
+  if (cob === 'si') where.push('cobertura = 1'); else if (cob === 'no') where.push('cobertura = 0'); else if (cob === 'sd') where.push('cobertura IS NULL');
+  if (req.query.cadena) { params.push(clean(String(req.query.cadena))); where.push('cadena = $' + params.length); }
+  if (req.query.desde) { params.push(Number(req.query.desde) || 0); where.push('anio >= $' + params.length); }
+  const scope = scopeOf(req.user, req.query.acc);
+  if (scope != null) where.push(scopeSql(scope, params, true));
+  const r = await pool.query(`SELECT anio, semana, dia, cadena, tienda, coordinador, marca, cobertura, sum(venta)::float8 AS v, sum(unidades)::float8 AS u
+    FROM ${SCHEMA}.ventas_tienda_dia WHERE ${where.join(' AND ')}
+    GROUP BY anio, semana, dia, cadena, tienda, coordinador, marca, cobertura ORDER BY anio, dia, cadena, tienda, marca`, params);
+  const dict = { cadenas: [], tiendas: [], coords: [], marcas: [] };
+  const idx = { cadenas: new Map(), tiendas: new Map(), coords: new Map(), marcas: new Map() };
+  const id = (k, v) => { let i = idx[k].get(v); if (i == null) { i = dict[k].length; dict[k].push(v); idx[k].set(v, i); } return i; };
+  const rows = r.rows.map((x) => [x.anio, x.semana, x.dia, id('cadenas', x.cadena), id('tiendas', x.tienda), id('coords', x.coordinador), id('marcas', x.marca), x.cobertura, x.v, x.u]);
+  res.set('Cache-Control', 'no-store');
+  res.json({ mes, dict, rows });
+}));
+
 // Comparativa por tienda o por coordinador (se agrega en el servidor por volumen).
 app.post('/api/comparativa', wrap(auth), wrap(async (req, res) => {
   const b = req.body || {};

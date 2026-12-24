@@ -765,3 +765,4 @@ body.pdf-mode .table-wrap { max-height: none !important; overflow: visible !impo
 .gx-heat td.tot { border-left: 3px solid #fff; }
 .gx-legend .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin: 0 4px 0 10px; vertical-align: -2px; }
 .gx-alert-tools { margin: 0; }
+.anual-bar #btnMesXlsx { margin-left: auto; }
